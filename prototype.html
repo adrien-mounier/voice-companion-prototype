@@ -393,7 +393,7 @@ function drawShot(){
 const blobOf=c=>new Promise(r=>c.toBlob(r,'image/png'));
 
 /* ---------- settings (remembered when the browser allows it) ---------- */
-const DIRS={A:'Particles',B:'Rings',C:'Liquid orb'};
+const DIRS={A:'Particles',B:'Rings',C:'Liquid orb',D:'Fibers',E:'Matrix'};
 const TONE_NAMES={receipt:['Drop','Glass','Wood'],waiting:['Rise','Chime','Hum']};
 const DEF={direction:'A',receipt:0,waiting:0,receiptVol:.5,waitingVol:.5,sound:true,retract:3,rest:1,act:1,
   reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,simOpen:true,quizAloud:false,micInterrupt:false};
@@ -441,7 +441,7 @@ async function playClip(id,silent=false){
 function stopSpeech(){   // ends at once: no release, no finishing animation
   playTok++; if(!curSrc) return;
   const s=curSrc; curSrc=null; s.onended=null; try{s.stop()}catch{}
-  S.speaking=false; level=0; P.speak=0; playDone?.(); sync();
+  S.speaking=false; level=0; P.speak=0; swarm.cut(); playDone?.(); sync();
 }
 const rmsBuf=new Float32Array(1024);
 function rms(an){ an.getFloatTimeDomainData(rmsBuf); let s=0; for(let i=0;i<1024;i++) s+=rmsBuf[i]*rmsBuf[i]; return Math.sqrt(s/1024); }
@@ -491,11 +491,7 @@ async function setMic(on){
 }
 
 /* ---------- presence ---------- */
-const P={awake:1,po:0,think:0,work:0,speak:0,wait:0,broken:0,trav:[0,0,0],t:0,dt:0,spin:0};
-const NP=620, PT=Array.from({length:NP},(_,i)=>{
-  const u=Math.random()*2-1, a=Math.random()*TAU, s=Math.sqrt(1-u*u);
-  return {x:s*Math.cos(a),y:u,z:s*Math.sin(a),r:.35+.65*Math.cbrt(Math.random()),ph:Math.random()*TAU,sp:.6+Math.random()*.8,g:Math.random(),arm:i%5,ring:Math.random()*TAU};
-});
+const P={awake:1,po:0,think:0,work:0,speak:0,wait:0,broken:0,trav:[0,0,0],t:0,dt:0,spin:0,flow:0};
 const RG=[{r:.42,w:.05,segs:[[0,4.6]],sp:.22,a:0},{r:.62,w:.036,segs:[[0,2.3],[2.9,2.6]],sp:-.15,a:1},{r:.82,w:.026,segs:[[0,1.5],[2.1,1.5],[4.2,1.5]],sp:.1,a:2},{r:1.02,w:.018,segs:[[0,5.2]],sp:-.07,a:3}];
 const simSpeech=t=>clamp(.5+.3*Math.sin(t*10.3)+.22*Math.sin(t*16.7+1.3));
 
@@ -526,6 +522,7 @@ function stepParams(dt){
   // time stands still for the interrupted form and for reduced motion, and slows when asleep
   P.dt=rm||broken?0:dt*(.15+.85*P.awake); P.t+=P.dt;
   P.spin+=P.dt*.9*CFG.act*P.work*(S.speaking?.25:1);   // executing: the whole body turns steadily; the voice keeps priority
+  P.flow+=P.dt*.035*(CFG.rest+5*CFG.act*P.think);          // fibers: light drifts along the threads, faster while processing
   RG.forEach(o=>o.a+=P.dt*o.sp*CFG.rest*(1-P.work));
 }
 function setPo(){ const v=(SIM.poSim||SIM.poMic)&&canHear(); if(v!==S.poSpeaking){ S.poSpeaking=v; sync(); } }
@@ -536,36 +533,82 @@ function glow(g,r,h,a){
 }
 const beat=P=>P.wait*Math.exp(-((CFG.reduced?1.2:P.t%2.6)/2.6)*5);   // slow heartbeat while awaiting
 
-/* A · particles: a cloud that breathes, contracts and stretches */
-function formA(g,R,P){
-  const t=P.t,kR=CFG.rest,kA=CFG.act,small=R<45,rot=t*.16*kR+P.spin,cr=Math.cos(rot),sr=Math.sin(rot),hb=beat(P);
-  const m0=(1+.05*kR*Math.sin(t*1.25)*(1-.6*clamp(P.speak*3)))*(1-.42*P.po), sz=clamp(R/108,.8,1.5);
-  glow(g,R*(1.25+.55*P.speak*kA),lerp(195,238,P.think),.13+.25*P.speak);
-  g.globalCompositeOperation='lighter';
-  for(let i=0;i<NP;i+=small?2:1){
-    const p=PT[i]; let x=(p.x*cr+p.z*sr)*p.r, z=p.z*cr-p.x*sr, y=p.y*p.r+.035*kR*Math.sin(t*p.sp+p.ph), a=.38+.3*(z+1);
-    if(P.think>.01){   // processing: a coordinated inward flow along five arms
-      const q=(t*.22*kA*p.sp+p.ph/TAU)%1, rs=.1+.95*(1-q), th=p.arm*TAU/5+q*2.4+p.g*.45-t*.12;
-      x=lerp(x,Math.cos(th)*rs,P.think); y=lerp(y,Math.sin(th)*rs,P.think); a=lerp(a,.1+.9*Math.sin(Math.PI*q),P.think);
+/* A · particles: one swarm of 720 particles, always a volume in space. The particles themselves tell every state:
+   nothing is added around the cloud and nothing flattens or cuts it. These are the movements the PO chose in motion-lab.html. */
+const swarm=(()=>{
+  const N=720, F=4.2, LIVE=.5;   // F: camera distance, nearer particles are larger and brighter. LIVE: the PO's tempo for the working movements
+  const smooth=(a,b,x)=>{ const k=clamp((x-a)/(b-a)); return k*k*(3-2*k); }, pulse=t=>.5-.5*Math.cos(t*TAU/2.6);
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]], norm=v=>{ const l=Math.hypot(v[0],v[1],v[2])||1; return [v[0]/l,v[1]/l,v[2]/l]; };
+  const unit=()=>{ const u=Math.random()*2-1,a=Math.random()*TAU,s=Math.sqrt(1-u*u); return [s*Math.cos(a),u,s*Math.sin(a)]; };
+  const basis=n=>{ const e1=norm(cross(n,Math.abs(n[1])<.9?[0,1,0]:[1,0,0])); return [e1,cross(n,e1)]; };
+  const rgb=(h,s,l)=>{ s/=100; l/=100; const a=s*Math.min(l,1-l), f=n=>{ const k=(n+h/30)%12; return 255*(l-a*Math.max(-1,Math.min(k-3,9-k,1))); }; return [f(0),f(8),f(4)]; };
+  const ARMS=Array.from({length:6},unit), AMBER=[255,176,72], GREY=[120,140,162];
+  const PT=Array.from({length:N},(_,i)=>{
+    const [e1,e2]=basis(unit()), an=norm(ARMS[i%6].map(v=>v+.35*(Math.random()*2-1))), [a1,a2]=basis(an), g=Math.random();
+    return {i,h:unit(),e1,e2,an,a1,a2,r:.35+.65*Math.cbrt(Math.random()),ph:Math.random()*TAU,sp:.6+Math.random()*.8,g,q:Math.random(),j:Math.random()*2-1,c0:rgb(186+22*g,92,62),c1:rgb(232+26*g,92,66)};
+  });
+  const put=(o,x,y,z)=>{ o.x=x; o.y=y; o.z=z; };
+  const sphere=(p,t,o,spin=.16,k=1)=>{ const a=t*spin,c=Math.cos(a),s=Math.sin(a),r=p.r*k; put(o,(p.h[0]*c+p.h[2]*s)*r,p.h[1]*r+.035*Math.sin(t*p.sp+p.ph),(p.h[2]*c-p.h[0]*s)*r); };
+  const ring=(o,e1,e2,rho,th)=>{ const c=Math.cos(th)*rho,s=Math.sin(th)*rho; put(o,e1[0]*c+e2[0]*s,e1[1]*c+e2[1]*s,e1[2]*c+e2[2]*s); };
+  const yaw=(o,a)=>{ const c=Math.cos(a),s=Math.sin(a),x=o.x*c+o.z*s; o.z=o.z*c-o.x*s; o.x=x; };
+
+  // Each movement writes where a particle is heading (o.x, o.y, o.z), its light (o.a) and its colour (o.h violet, o.w warm, o.d drained).
+  // E.t is the clock of the circling, E.ta the clock of the work, E.since the seconds spent in the state.
+  const MOVES={
+    rest(p,E,o){ sphere(p,E.t,o); },
+    think(p,E,o){   // gathering: a dense, restless ball; a few particles wander off and come back
+      const out=Math.max(0,Math.sin(E.ta*.3*p.sp+p.ph))**10; ring(o,p.e1,p.e2,.14+.36*p.r*p.r+.5*out,p.ph+E.ta*(.7+1.1*p.g)); o.a=.9; o.h=1; },
+    do(p,E,o){      // inhale: streams drawn in from all around, vanishing into the heart
+      const q=(E.ta*.2*p.sp+p.q)%1, rho=.1+1.02*(1-q)**1.25, k=p.j*.16*rho; ring(o,p.a1,p.a2,rho,p.g*.9+q*2.6);
+      o.x+=p.an[0]*k; o.y+=p.an[1]*k; o.z+=p.an[2]*k; yaw(o,E.t*.1); o.a=.15+.95*Math.sin(Math.PI*q)**.8; o.h=1; },
+    need(p,E,o){ sphere(p,E.t,o,.1); o.z+=.35+.2*pulse(E.t); o.w=.7; },           // leaning in: the whole cloud warms and comes closer, then eases back
+    off(p,E,o){ sphere(p,E.t*.2,o,.16,(.92+.1*p.g)/p.r); o.a=p.g<.72?0:.42; },    // ghost: a faint, sparse shell left drifting
+    lost(p,E,o){    // dispersing: the swarm loses its hold; particles drift apart, dim and stop
+      const b=E.base,i=p.i*3, s=smooth(0,2.2,E.since), k=1+s*(.4+.35*E.lvl)*(.5+p.g); put(o,b[i]*k,b[i+1]*k,b[i+2]*k); o.a=lerp(1,E.lvl?.14:.32,s); o.d=s; },
+  };
+
+  const pos=new Float32Array(N*3), mix=new Float32Array(N*4), prev=new Float32Array(N*2).fill(NaN), base=new Float32Array(N*3), HS=new Float32Array(48), o={};
+  const E={t:Math.random()*20,free:0,ta:0,since:9,lvl:0,base};
+  let hi=0, cur='rest', hush=0, talk=0, size=0;
+  PT.forEach((p,i)=>{ sphere(p,E.t,o); pos.set([o.x,o.y,o.z],i*3); mix[i*4]=1; });
+  const past=sec=>HS[(hi-Math.round(sec*60)+96)%48];   // the agent's voice a moment ago, for the wave that travels outward
+
+  function draw(g,w,h,dt){   // g is already centred on the presence
+    // One base movement at a time, by priority; the two voices are laid over it.
+    const rm=CFG.reduced, st=S.conn!=='connected'?'lost':S.pending?'need':S.tools?'do':processing()?'think':S.voiceOn?'rest':'off';
+    if(st!==cur){ cur=st; E.since=0; if(st==='lost') PT.forEach((p,i)=>{ sphere(p,E.t,o); base.set([o.x,o.y,o.z],i*3); }); }   // a lost connection lets go of the resting sphere
+    const still=st==='lost', settled=rm||(still&&E.since>3), ease=(v,on,up,down)=>rm?on:v+(on-v)*(1-Math.exp(-dt/(on>v?up:down)));
+    hush=still?0:ease(hush,S.poSpeaking?1:0,.35,1.4);   // hearing the PO: held through the short pauses between words
+    talk=still?0:ease(talk,S.speaking?1:0,.35,1);       // the agent speaks, pauses included
+    const stop=Math.max(hush,talk);                     // while either voice is heard, the whole mass stops circling
+    if(!rm){ E.t+=dt*CFG.rest*(1-stop); E.free+=dt; E.ta+=dt*LIVE*CFG.act; }   // E.free keeps running for the small drifts
+    E.since=rm?99:E.since+dt; E.lvl=S.conn==='unavailable'?1:0; hi=(hi+1)%48; HS[hi]=P.speak;
+    const R=Math.min(w,h)*.3, small=R<45, sz=clamp(R/108,.8,1.6); if(R!==size){ size=R; prev.fill(NaN); }
+    // a new state is reached in a slow, loose drift; once there, the swarm follows its movement closely
+    const tau=lerp(.5,.12,smooth(0,1.5,E.since)), breath=still?1:1+.05*CFG.rest*Math.sin(E.t*1.25)*(1-.6*clamp(P.speak*3));
+    g.globalCompositeOperation='lighter'; g.lineCap='round';
+    for(let i=0;i<N;i+=small?2:1){
+      const p=PT[i], j=i*3, m=i*4; o.a=1; o.h=0; o.w=0; o.d=0; MOVES[cur](p,E,o);
+      if(stop>.01){ const a=.022*stop; o.x+=a*Math.sin(E.free*p.sp*1.3+p.ph); o.y+=a*Math.sin(E.free*p.sp+p.ph*1.7); o.z+=a*Math.cos(E.free*p.sp*1.1+p.ph*.6); }   // stopped, not frozen
+      const k=settled?1:1-Math.exp(-dt/(tau*(.6+.8*p.g))), kc=settled?1:1-Math.exp(-dt/.35);
+      pos[j]+=(o.x-pos[j])*k; pos[j+1]+=(o.y-pos[j+1])*k; pos[j+2]+=(o.z-pos[j+2])*k;
+      mix[m]+=(o.a-mix[m])*kc; mix[m+1]+=(Math.max(o.h,hush)-mix[m+1])*kc; mix[m+2]+=(o.w-mix[m+2])*kc; mix[m+3]+=(o.d-mix[m+3])*kc;   // hearing shares the violet of thinking and doing
+      // speaking, lit ripple: each syllable leaves the heart as a soft wave, and its light travels with it
+      const v=past(p.r*.22), s=breath*(1-.04*hush)*(1+.09*v), lit=v*(1.15-.65*p.r);
+      const z=pos[j+2]*s, per=F/(F-z), sx=pos[j]*s*R*per, sy=pos[j+1]*s*R*per, depth=clamp((z+1.3)/2.6);
+      const al=mix[m]*(.3+.7*depth); if(al<.02){ prev[i*2]=NaN; continue; }
+      const hv=mix[m+1], wv=smooth(.2,.8,mix[m+2]), dv=mix[m+3], pale=140*wv*(1-wv), shine=Math.min(.6,lit);
+      const c=q=>Math.min(255,lerp(lerp(lerp(lerp(p.c0[q],p.c1[q],hv),AMBER[q],wv)+pale,GREY[q],dv),255,shine))|0;
+      const col=`rgba(${c(0)},${c(1)},${c(2)},${Math.min(1,al*(1+.7*lit)).toFixed(2)})`, rad=(.7+1.5*depth)*per*sz*(small?.7:1);
+      const dx=sx-prev[i*2], dy=sy-prev[i*2+1], d2=dx*dx+dy*dy;
+      if(d2>2.5&&d2<900){ g.strokeStyle=col; g.lineWidth=rad*1.8; g.beginPath(); g.moveTo(prev[i*2],prev[i*2+1]); g.lineTo(sx,sy); g.stroke(); }   // fast particles leave a short streak
+      else{ g.fillStyle=col; g.beginPath(); g.arc(sx,sy,rad,0,TAU); g.fill(); }
+      prev[i*2]=sx; prev[i*2+1]=sy;
     }
-    if(P.wait>.01){    // awaiting: the cloud settles into a wide, still halo
-      const e=1+.07*hb; x=lerp(x,Math.cos(p.ring)*(1.22+.1*p.g)*e,P.wait); y=lerp(y,Math.sin(p.ring)*(.3+.035*p.g)*e,P.wait); a=lerp(a,.55+.3*Math.sin(t*1.4+p.ph),P.wait);
-    }
-    const m=m0*(1+P.speak*kA*(.12+.5*p.g));   // speaking: outward with the envelope
-    g.fillStyle=`hsla(${lerp(186+22*p.g,232+26*p.g,P.think)|0},92%,${62+22*P.speak+10*P.wait|0}%,${a.toFixed(2)})`;
-    g.beginPath(); g.arc(x*m*R,y*m*R,((small?.9:1.15)+(z+1)*(small?.35:.75))*sz,0,TAU); g.fill();
+    g.globalCompositeOperation='source-over';
   }
-  for(let k=0;k<3;k++){   // executing: one comet per running action, in steady transit around the cloud
-    const al=P.trav[k]; if(al<.02) continue;
-    const tilt=[-.45,.5,.05][k], ca=Math.cos(tilt), sa=Math.sin(tilt), rx=(1.5-k*.07)*R, ry=(.42+k*.05)*R, head=t*(1.7-k*.22)*kA+k*2.1;
-    g.strokeStyle=`hsla(165,80%,60%,${.2*al})`; g.lineWidth=1; g.beginPath(); g.ellipse(0,0,rx,ry,tilt,0,TAU); g.stroke();
-    for(let j=0;j<34;j++){
-      const th=head-j*.036, ex=Math.cos(th)*rx, ey=Math.sin(th)*ry, f=1-j/34;
-      g.fillStyle=`hsla(${160+8*k},88%,${58+28*f|0}%,${(al*f*.95).toFixed(2)})`;
-      g.beginPath(); g.arc(ex*ca-ey*sa,ex*sa+ey*ca,((small?1.6:4.2)*f+.7)*sz,0,TAU); g.fill();
-    }
-  }
-}
+  return {draw,cut(){ HS.fill(0); }};   // cut: an interrupted voice leaves no wave behind
+})();
 
 /* B · rings: the core carries the voice, the outer track carries the work */
 function formB(g,R,P){
@@ -633,7 +676,88 @@ function formC(g,R,P){
   if(P.wait>.02){ g.strokeStyle=`hsla(195,90%,78%,${.6*P.wait})`; g.lineWidth=Math.max(1,R*.02); g.beginPath(); g.arc(0,0,Rb*1.32,0,TAU); g.stroke(); }   // awaiting: a steady halo around a smooth orb
   sat(true);
 }
-const FORMS={A:formA,B:formB,C:formC};
+/* D · fibers: ribbons of fine threads that twist, fold and drift, with light travelling along them
+   (an original drawing, after the look of the "Ghost Fibers" background) */
+const FB=[0,1,2].map(k=>({ph:k*2.1,z:(k-1)*.55,dim:[1,.66,.5][k],th:Array.from({length:22},(_,i)=>({u:i/21*2-1,seed:Math.random(),tint:Math.random()}))}));
+const DUST=Array.from({length:34},()=>({x:Math.random()*2-1,y:Math.random()*2-1,r:.02+Math.random()*.05,ph:Math.random()*TAU,sp:.3+Math.random()*.6}));
+function formD(g,R,P){
+  const t=P.t,kR=CFG.rest,kA=CFG.act,small=R<45,hb=beat(P),base=g.globalAlpha,sk=P.speak*kA,still=1-P.wait;
+  const hue=lerp(256,205,P.think), N=small?18:40, roll=t*.15*kR+P.spin;
+  const L=R*1.75*(1-.3*P.po)*(1-.2*P.think);                                   // half-length: gathered when listening or thinking
+  const W=R*.6*(1-.6*P.po)*(1-.5*P.think)*(1-.7*P.wait)*(1+sk)*(1+.08*hb);     // half-width: fans out with the voice
+  g.rotate(-.16*still); g.globalCompositeOperation='lighter'; g.lineCap=g.lineJoin='round';
+  for(const d of DUST){   // out-of-focus dust
+    g.fillStyle=`hsla(${hue+20|0},90%,78%,${(.1+.05*Math.sin(t*d.sp+d.ph)).toFixed(3)})`;
+    g.beginPath(); g.arc((d.x+.04*Math.sin(t*.2*d.sp+d.ph))*R*2.1,(d.y+.05*Math.cos(t*.17*d.sp+d.ph))*R*1.35,d.r*R*(small?1.8:1),0,TAU); g.fill();
+  }
+  glow(g,R*(1.1+.5*P.speak),hue,.1+.2*P.speak);
+  const bead=`hsla(${hue-10|0},100%,90%,1)`;
+  FB.forEach((rb,k)=>{
+    if(small&&k===2) return;
+    const pt=(s,u)=>{   // a point of the ribbon: s runs along it (−1…1), u across it (−1…1)
+      const yc=still*kR*(.3*Math.sin(s*2.2+t*.5+rb.ph)+.15*Math.sin(s*4.1-t*.37+rb.ph*1.7))   // the slow rolling wave
+        +sk*.3*Math.sin(s*7-t*9+rb.ph)*(1-s*s)                                               // speaking: the fibres carry the voice as a wave
+        +P.wait*((k-1)*.44+.2*(1-s*s)-.1);                                                   // awaiting: three calm strata, gently cupped
+      const zc=still*(.35*Math.sin(s*1.7+t*.31+rb.ph)+rb.z*.6);
+      const th=(s*Math.PI*(1.2+3.2*P.think)+roll+rb.ph*.5)*still;                            // twist along the length; processing winds it tight
+      const hw=W*Math.cos(s*Math.PI/2)**.7*(k?.8:1), z=zc+u*hw/R*Math.sin(th), p=1/(1+z*.28);
+      return [s*L*p,(yc*R+u*hw*Math.cos(th))*p,z];
+    };
+    const grad=g.createLinearGradient(-L,0,L,0), col=a=>`hsla(${hue+10*k|0},92%,${70+14*P.speak+8*P.wait|0}%,${a})`;
+    grad.addColorStop(0,col(0)); grad.addColorStop(.16,col(.85)); grad.addColorStop(.84,col(.85)); grad.addColorStop(1,col(0));
+    rb.th.forEach((f,i)=>{
+      if(small&&i%2) return;
+      let zm=0; g.beginPath();
+      for(let j=0;j<=N;j++){ const q=pt(j/N*2-1,f.u); if(j===N>>1) zm=q[2]; g.lineTo(q[0],q[1]); }
+      const blur=Math.abs(zm)*1.6;   // depth of field: threads away from the focus plane go wider and fainter
+      g.globalAlpha=base*rb.dim*(.45+.55*f.tint)/(1+blur*1.5); g.lineWidth=Math.max(.6,R*.006)*(1+blur*2.2); g.strokeStyle=grad; g.stroke();
+      g.fillStyle=bead;
+      for(let b=0;b<2;b++){   // beads of light drifting along the thread; processing draws them to the middle from both ends
+        const c=(f.seed+b*.5+P.flow)%1, s=lerp(c*2-1,(b?1:-1)*(1-c),P.think), q=pt(s,f.u), tw=Math.max(0,Math.sin(t*2.3+f.seed*40+b))**6;
+        g.globalAlpha=base*rb.dim*(.3+.7*tw)*(1-s*s); g.beginPath(); g.arc(q[0],q[1],Math.max(.8,R*.011)*(1+.8*tw),0,TAU); g.fill();
+      }
+    });
+    const al=P.trav[k]; if(al<.02) return;   // executing: one pulse of light per running action, crossing its ribbon from left to right
+    const sp=CFG.reduced?[-.45,.1,.6][k]:((t*.45*kA+k*.37)%1)*2.6-1.3, edge=1-clamp((Math.abs(sp)-1)*4), c=pt(clamp(sp,-1,1),0);
+    g.strokeStyle='hsla(165,90%,72%,1)'; g.lineWidth=Math.max(1.2,R*.016);
+    rb.th.forEach((f,i)=>{
+      if(small&&i%2) return;
+      g.globalAlpha=base*al*edge*(.35+.5*f.tint); g.beginPath();
+      for(let j=0;j<=6;j++){ const q=pt(clamp(sp-.11+j*.22/6,-1,1),f.u); g.lineTo(q[0],q[1]); }
+      g.stroke();
+    });
+    g.globalAlpha=base*al*edge; g.save(); g.translate(c[0],c[1]); glow(g,R*.45,165,.45); g.restore();
+  });
+  g.globalAlpha=base;
+}
+/* E · matrix: an orb drawn as a grid of dots; the state lives in how large each dot is
+   (an original drawing, after the "Matrix Orb" component, in the app's own colours) */
+const SEEK=[{r:.62,v:2.2,ph:0,w:.42},{r:.4,v:-1.7,ph:2.1,w:.36},{r:.8,v:1.15,ph:4,w:.34}];
+function formE(g,R,P){
+  const t=P.t,kR=CFG.rest,kA=CFG.act,hb=beat(P),n=R<45?9:13,half=(n-1)/2,sk=P.speak*kA,po=clamp(P.po*1.6);
+  const ext=R*1.3*(1-.14*po)*(1-.06*P.think)*(1+.12*sk)*(1+.05*hb), sp=ext/half, hue=lerp(190,236,P.think);
+  glow(g,ext*1.45,hue,.1+.14*P.speak);
+  g.globalCompositeOperation='source-over';
+  const bar=[0,1,2].map(k=>CFG.reduced?[-.5,.1,.62][k]:((t*.5*kA+k/3)%1)*2.8-1.4);   // executing: one bar per running action, crossing left to right
+  for(let iy=0;iy<n;iy++) for(let ix=0;ix<n;ix++){
+    const nx=(ix-half)/half, ny=(iy-half)/half, d=Math.hypot(nx,ny); if(d>1.12) continue;
+    let v=.6+.12*kR*Math.sin(t*1.05-d*2.4)*(1-.7*clamp(P.speak*3));           // rest: a slow wave breathing outward
+    v=lerp(v,.3+.55*(.5+.5*Math.sin(d*5+t*4.5)),po);                           // listening: rings travel inward with the PO's voice
+    v+=sk*(.16+.5*(.5+.5*Math.sin(d*4.2-t*6)));                                // speaking: rings pushed outward by the envelope
+    if(P.think>.01){ let heat=0;                                               // processing: three warm spots wander through the grid, searching
+      for(const o of SEEK){ const a=t*o.v*kA+o.ph, dx=nx-Math.cos(a)*o.r, dy=ny-Math.sin(a)*o.r; heat+=Math.exp(-(dx*dx+dy*dy)/(o.w*o.w)); }
+      v=lerp(v,.24+.8*Math.min(1,heat),P.think); }
+    let work=0; for(let k=0;k<3;k++) work+=P.trav[k]*Math.exp(-(((nx-bar[k])/.2)**2));
+    work=Math.min(1,work); v+=.5*work;
+    v=clamp(lerp(v,.8+.12*hb,P.wait));                                         // awaiting: every dot settles to the same calm size
+    // where the mass sits: at the centre at rest, on the rim (an open ring) while awaiting
+    const mass=lerp(Math.exp(-d*d*1.7),Math.exp(-(((d-.8)/.32)**2)),P.wait)+.3*work*(1-P.wait), r=Math.min(.52,.58*mass*v)*sp;
+    if(r<.4) continue;
+    g.fillStyle=`hsla(${lerp(hue,165,work)|0},95%,${66+16*v|0}%,${(.5+.5*v).toFixed(2)})`;
+    g.beginPath(); g.arc(nx*ext,ny*ext,r,0,TAU); g.fill();
+  }
+}
+const FORMS={B:formB,C:formC,D:formD,E:formE};   // A is the swarm above, which draws every state itself
 
 function pingRing(g,R,P){   // awaiting: a slow, regular outward ring, shared by the three directions
   if(P.wait<.02) return;
@@ -651,6 +775,7 @@ function draw(now){
   const w=cv.clientWidth,h=cv.clientHeight,dpr=Math.min(2,devicePixelRatio||1);
   if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){ cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr); }
   g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  if(CFG.direction==='A'){ g.save(); g.translate(w/2,h/2); swarm.draw(g,w,h,dt); g.restore(); return; }   // the particles tell every state themselves: no flattening, no tearing, no ring
   const R=Math.min(w,h)*.3, sl=1-P.awake, lost=S.conn!=='connected';
   const PV=lost?{...P,po:0,think:0,work:0,speak:0,wait:0,trav:[0,0,0]}:P;   // a lost connection never shows activity
   const form=()=>{

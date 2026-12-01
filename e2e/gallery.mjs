@@ -42,7 +42,7 @@ const apply = async (pairs) => {
 };
 if (process.env.RM) await page.evaluate(() => { window.vc.CFG.reduced = true; });
 
-for (const dir of ['A', 'B', 'C']) {
+for (const dir of (process.env.DIRECTIONS ?? 'A,B,C,D,E').split(',')) {
   await page.evaluate((d) => document.querySelector(`[data-dir="${d}"]`).click(), dir);
   const tiles = [];
   for (const [name, pairs] of STATES) {

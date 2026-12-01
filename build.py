@@ -42,9 +42,11 @@ clips = {
     cid: {"lang": c["lang"], "text": c["text"], "b64": base64.b64encode(clip_path(cid, c).read_bytes()).decode()}
     for cid, c in script.items()
 }
-src = (root / "src" / "prototype.src.html").read_text("utf-8")
 marker = "/*__CLIPS__*/{}"
-assert src.count(marker) == 1, "the source page must hold the clips marker exactly once"
-out = src.replace(marker, json.dumps(clips, ensure_ascii=False))
-(root / "prototype.html").write_text(out, "utf-8", newline="\n")
-print(f"prototype.html: {len(out.encode()) / 1024:.0f} KB, {len(clips)} clips")
+for page in sorted((root / "src").glob("*.src.html")):  # prototype.src.html -> prototype.html, and so on
+    src = page.read_text("utf-8")
+    assert src.count(marker) == 1, f"{page.name} must hold the clips marker exactly once"
+    out = src.replace(marker, json.dumps(clips, ensure_ascii=False))
+    name = page.name.replace(".src.html", ".html")
+    (root / name).write_text(out, "utf-8", newline="\n")
+    print(f"{name}: {len(out.encode()) / 1024:.0f} KB, {len(clips)} clips")

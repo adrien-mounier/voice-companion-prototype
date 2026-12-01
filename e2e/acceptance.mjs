@@ -10,7 +10,9 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const FILE = path.resolve('prototype.html');
-const qa = await createSession('acceptance', { viewport: { width: 1280, height: 720 } });
+const DIRECTIONS = (process.env.DIRECTIONS ?? 'A,B,C,D,E').split(',');
+const QUICK = !!process.env.QUICK;   // QUICK=1 DIRECTIONS=D node e2e/acceptance.mjs: only the per-direction state checks, about a minute
+const qa = await createSession(QUICK ? 'direction-check' : 'acceptance', { viewport: { width: 1280, height: 720 } });
 const { page, context } = qa;
 const errors = [], requests = [];
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -19,6 +21,7 @@ page.on('request', (r) => /^(file|data|blob):/.test(r.url()) || requests.push(r.
 await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 await context.setOffline(true);
 
+let before, n0, r0, w0, played;
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const vc = (fn, arg) => page.evaluate(fn, arg);
 const wait = (ms) => page.waitForTimeout(ms);
@@ -59,6 +62,7 @@ await qa.check('#app', 'Layout: the ambient view fits without scrolling and the 
   ok(m.sw <= m.iw && m.sh <= m.ih, 'the page scrolls'); ok(m.tray, 'the empty tray is shown');
 });
 
+if (!QUICK) {
 /* ───────── Scenario 3 · latest message and history ───────── */
 await qa.click(ev('Long answer with a table'), 'S3: the agent gives a long answer with a table');
 await qa.check('#latestText', 'S3: the ambient preview is shortened to three lines at most', async () => {
@@ -76,7 +80,6 @@ await qa.click(ev('Long answer with a table'), 'S3: more history');
 await qa.click('#btnShowAll', 'S3: Show all opens the drawer on the history');
 await qa.expectVisible('#history table', 'S3: the history keeps the formatted answer (table)');
 await qa.expectVisible('#history a[href^="https://example.com"]', 'S3: the history keeps links');
-let before;
 await qa.check('#history', 'S3: the PO scrolls up to an older exchange', async () => {
   await vc(() => { document.getElementById('history').scrollTop = 0; }); await wait(250);
   before = await vc(() => ({ top: document.getElementById('history').scrollTop, first: document.querySelector('.msg').getBoundingClientRect().top, stick: window.vc.UI.stick }));
@@ -150,7 +153,6 @@ await qa.check('#draft', 'S4: leaving the window keeps the drawer open and the d
 await qa.click('#btnCloseDrawer', 'S4: close the drawer by hand');
 await qa.click('#btnWrite', 'S4: come back with Write');
 await qa.check('#draft', 'S4: closing kept the draft', async () => ok(await vc(() => window.vc.DRAFT.atts.length === 2 && document.getElementById('draftText').value.startsWith('Explain')), 'the draft was lost'));
-let n0, r0;
 await qa.check('#history', 'S4: Ctrl+Enter sends everything as one message, with one receipt tone', async () => {
   n0 = await msgs(); r0 = await tones('receipt');
   await page.locator('#draftText').press('Control+Enter'); await wait(1300);
@@ -278,7 +280,6 @@ await qa.check('#history', 'S6: an image being inspected keeps the drawer open',
   await leave(); await wait(RETRACT * 1000 + 1500); ok(await isOpen(), 'the drawer retracted under an inspected image');
   await page.click('#dlgImage form button:not([type])'); await leave(); ok(await closedAfter(RETRACT * 1000 + 2500) > 0, 'the drawer did not retract after the image was closed');
 });
-let w0;
 await qa.check('#drawer', 'S6 + S7: an unspoken approval opens the drawer by itself, keeps the focus where it was, leaves the draft alone, and plays the waiting tone', async () => {
   w0 = await tones('waiting');
   const draft = (v) => vc((v) => { const t = document.getElementById('draftText'); t.value = v; t.dispatchEvent(new Event('input', { bubbles: true })); }, v);
@@ -333,6 +334,8 @@ await qa.check('#sim [data-tone="receipt"]', 'S7: three candidates per tone with
 });
 await vc(() => document.getElementById('btnCloseDrawer').click());
 
+}
+
 /* ───────── Scenario 8 · edge states, per direction ───────── */
 const STATES = [   // [label, simulation buttons, announced status, moving?]
   ['Voice off', [['input', 'off']], 'Voice off', null],
@@ -347,12 +350,12 @@ const STATES = [   // [label, simulation buttons, announced status, moving?]
   ['Reconnecting', [['conn', 'reconnecting']], 'Voice connection lost, reconnecting', false],
   ['Unavailable', [['conn', 'unavailable']], 'Voice unavailable', false],
 ];
-for (const d of ['A', 'B', 'C']) {
+for (const d of DIRECTIONS) {
   await dir(d);
   for (const [label, pairs, expected, moving] of STATES) {
     await quiet(); for (const [dim, v] of pairs) await seg(dim, v);
     await vc(() => document.getElementById('btnCloseDrawer').click());
-    if (label.startsWith('Speaking')) await speaking(); else await wait(1400);
+    if (label.startsWith('Speaking')) await speaking(); else await wait(moving === false ? 4000 : 1400);   // a lost connection takes a few seconds to come to rest
     await qa.check('#presence', `S8 · ${d} · ${label}: announced as “${expected}”, ${moving === false ? 'a static interrupted form' : 'its own form on screen'}`, async () => {
       ok(await status() === expected, 'status: ' + await status());
       ok(await vc(() => document.getElementById('sr').textContent) === expected, 'the screen-reader status differs');
@@ -367,6 +370,7 @@ for (const d of ['A', 'B', 'C']) {
     });
   }
 }
+if (!QUICK) {
 await qa.click('#btnRetry', 'S8: the recovery control of the unavailable state');
 await qa.check('#app', 'S8: recovery goes through reconnecting and back to connected', async () => { ok(await status() === 'Voice connection lost, reconnecting', 'status: ' + await status()); await wait(2200); ok(await status() === 'Listening', 'status: ' + await status()); });
 await qa.check('#presence', 'S8: the speaking movement follows the clip’s envelope, pauses included', async () => {
@@ -397,7 +401,7 @@ await qa.check('#app', 'S8: keyboard only: every ambient control is reached with
     if (f.key === seen[0]) break;     // back on the first control: one full turn
     seen.push(f.key); if (!f.ring) bare.push(f.key);
   }
-  for (const id of ['btnSettings', 'btnMic', 'btnVoice', 'btnCopyLatest', 'btnShowAll', 'btnWrite', 'btnPlay', 'chkFail', 'receiptVol', 'retract', 'reduced', 'chkMic', 'btnQuiz', 'btnCopyCfg', 'A', 'B', 'C']) ok(seen.includes(id), `Tab never reached ${id}`);
+  for (const id of ['btnSettings', 'btnMic', 'btnVoice', 'btnCopyLatest', 'btnShowAll', 'btnWrite', 'btnPlay', 'chkFail', 'receiptVol', 'retract', 'reduced', 'chkMic', 'btnQuiz', 'btnCopyCfg', 'A', 'B', 'C', 'D', 'E']) ok(seen.includes(id), `Tab never reached ${id}`);
   ok(!seen.includes('draftText'), 'the closed drawer is reachable'); ok(bare.length === 0, 'no visible focus on: ' + bare.join(', '));
 });
 await qa.check('#drawer', 'S8: keyboard only: open the drawer, reach its controls, write, send and close', async () => {
@@ -419,10 +423,12 @@ await qa.click('#btnSettings', 'Layout: settings open in a secondary surface');
 await qa.expectVisible('#dlgSettings [data-cfg="sound"]', 'Layout: the settings surface holds the sound toggle and both volumes');
 await qa.click('#dlgSettings form button', 'Layout: close the settings');
 
+}
+
 /* ───────── Scenario 8 · reduced motion ───────── */
 await page.locator('#sim [data-cfg="reduced"]').click();
 const RM_STATES = STATES.filter(([l]) => !['Muted', 'Reconnecting', 'Unavailable'].includes(l));
-for (const d of ['A', 'B', 'C']) {
+for (const d of DIRECTIONS) {
   await dir(d);
   await qa.check('#presence', `S8 · ${d} · reduced motion: every state is a still form, each different from the others, with its status text`, async () => {
     const forms = {};
@@ -438,6 +444,7 @@ for (const d of ['A', 'B', 'C']) {
 }
 await quiet(); await page.locator('#sim [data-cfg="reduced"]').click();
 
+if (!QUICK) {
 /* ───────── Quiz mechanics (recognition itself is the PO's to judge) ───────── */
 await dir('B');
 await qa.click('#btnQuiz', 'Quiz: start the quiz for direction B');
@@ -457,7 +464,6 @@ const pass = async (p, wrongAt) => {
   }
   return played;
 };
-let played;
 await qa.check('#quizAns', 'Quiz: pass 1, ten draws answered with the keys 1 to 5 as soon as recognized', async () => {
   played = await pass(0, -1);
   ok([0, 1, 2, 3, 4].every((s) => played.filter((x) => x === s).length === 2), 'the five states were not each drawn twice: ' + played.join(''));
@@ -510,6 +516,8 @@ for (const [w, h] of [[1280, 720], [1536, 864]]) {
   });
 }
 await page.setViewportSize({ width: 1280, height: 720 });
+
+}
 
 /* ───────── Whole run ───────── */
 await qa.check(null, 'No console error and no network request during the whole run', async () => {
