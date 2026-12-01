@@ -1,0 +1,52 @@
+{
+  "fr_mail": {
+    "lang": "fr",
+    "voice": "fr-FR-VivienneMultilingualNeural",
+    "text": "Voilà, c'est prêt. Je t'ai mis le mail dans le bac. Il reprend les trois points de la revue de sprint."
+  },
+  "en_chart": {
+    "lang": "en",
+    "voice": "en-US-AvaMultilingualNeural",
+    "text": "Here's the burndown for sprint 14. We're about two days behind the ideal line, mostly because of the payment export story. I've put the chart in your tray, and the board is still syncing."
+  },
+  "en_done": {
+    "lang": "en",
+    "voice": "en-US-AvaMultilingualNeural",
+    "text": "Done. The backlog now shows the new estimates."
+  },
+  "en_declined": {
+    "lang": "en",
+    "voice": "en-US-AvaMultilingualNeural",
+    "text": "Okay, I won't run it."
+  },
+  "fr_question": {
+    "lang": "fr",
+    "voice": "fr-FR-VivienneMultilingualNeural",
+    "text": "Quelle date pour la démo ?"
+  },
+  "fr_demo": {
+    "lang": "fr",
+    "voice": "fr-FR-VivienneMultilingualNeural",
+    "text": "C'est noté : démo jeudi 17 à 14 heures. Je t'ai mis l'invitation dans le bac."
+  },
+  "en_export": {
+    "lang": "en",
+    "voice": "en-US-AvaMultilingualNeural",
+    "text": "That error comes from the date format in the export template. The file expects day, month, year. I can fix it if you want."
+  },
+  "en_status": {
+    "lang": "en",
+    "voice": "en-US-AvaMultilingualNeural",
+    "text": "Here's the sprint status. Five stories are done, two are in progress, and one is blocked. The team finished the login redesign and the statement download. Still in progress: the card limits screen and the notification settings. The full table is in the history."
+  },
+  "en_blocked": {
+    "lang": "en",
+    "voice": "en-US-AvaMultilingualNeural",
+    "text": "The blocked one is the payment export. It's waiting for the compliance sign-off."
+  },
+  "en_ack": {
+    "lang": "en",
+    "voice": "en-US-AvaMultilingualNeural",
+    "text": "Got it. I'm on it."
+  }
+}

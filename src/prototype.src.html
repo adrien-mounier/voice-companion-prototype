@@ -1,0 +1,1169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice companion · presence and exchange prototype</title>
+<style>
+:root{
+  --bg:#04080f;--line:#1c3552;--line2:#2f5480;--text:#dcedff;--dim:#9dbcda;--faint:#7193b5;
+  --accent:#62e3ff;--ok:#74f0bd;--warn:#ffc266;--bad:#ff93a6;--sim:#ffb454;
+  --band:92px;--foot:236px;--ease:cubic-bezier(.3,.7,.2,1);
+  font:15px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color-scheme:dark;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);overflow:hidden}
+button,input,textarea{font:inherit;color:inherit}
+button,a.btn{cursor:pointer;background:rgba(98,227,255,.06);border:1px solid var(--line);border-radius:8px;padding:6px 12px;color:var(--text);display:inline-flex;align-items:center;gap:6px;white-space:nowrap;text-decoration:none}
+button:hover,a.btn:hover{border-color:var(--line2);background:rgba(98,227,255,.13)}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed="true"]{border-color:var(--accent);background:rgba(98,227,255,.18)}
+button.primary{border-color:var(--accent);color:#fff}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.sp{flex:1}
+kbd{font:12px "Cascadia Code",Consolas,monospace;border:1px solid var(--line2);border-radius:4px;padding:0 5px;color:var(--dim)}
+code{font:13px "Cascadia Code",Consolas,monospace;background:#081120;border:1px solid var(--line);border-radius:4px;padding:1px 5px}
+h2{margin:0 0 10px;font-size:19px}
+
+#shell{display:flex;height:100%}
+#app{position:relative;flex:1;min-width:0;overflow:hidden;background:radial-gradient(ellipse 70% 60% at 50% 40%,#0c2136 0%,#060d19 60%,#03060c 100%)}
+#app.drag::after{content:"Drop to add it to your draft";position:absolute;inset:10px;border:2px dashed var(--accent);border-radius:14px;display:grid;place-items:center;font-size:22px;background:rgba(4,8,15,.72);z-index:7;pointer-events:none}
+
+/* top bar; becomes the band when the drawer is open */
+#topbar{position:absolute;inset:0 0 auto 0;height:52px;display:flex;align-items:center;gap:8px;padding:0 16px;transition:height .42s var(--ease);z-index:3;pointer-events:none}
+#topbar button{pointer-events:auto;background:transparent;border-color:transparent;color:var(--dim)}
+#topbar button:hover{color:var(--text);border-color:var(--line)}
+#topbar #btnVoice[aria-pressed="true"]{color:var(--accent)}
+#topbar #btnMic[aria-pressed="true"]{color:var(--bad);border-color:var(--bad);background:rgba(255,147,166,.12)}
+.open #topbar{height:var(--band)}
+
+#presence{position:absolute;left:50%;top:52px;width:min(72%,680px);height:calc(100% - 52px - var(--foot));transform:translateX(-50%);z-index:2;pointer-events:none;
+  transition:left .45s var(--ease),top .45s var(--ease),width .45s var(--ease),height .45s var(--ease),transform .45s var(--ease)}
+.open #presence{left:132px;top:4px;width:150px;height:84px;transform:none}
+#cv{width:100%;height:100%;display:block}
+#cv.broken{filter:saturate(.22)}
+#mutedCue{position:absolute;left:50%;bottom:0;transform:translateX(-50%);display:flex;align-items:center;gap:8px;color:var(--bad);border:1px solid var(--bad);background:rgba(24,8,14,.86);border-radius:999px;padding:6px 16px 6px 12px;font-weight:600}
+#mutedCue svg{width:26px;height:26px}
+.open #mutedCue{left:auto;right:0;transform:none;padding:3px}
+.open #mutedCue span{display:none}
+.open #mutedCue svg{width:18px;height:18px}
+
+#notice{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--foot) - 4px);z-index:6;display:flex;align-items:center;gap:12px;background:rgba(18,10,16,.92);border:1px solid var(--bad);border-radius:10px;padding:7px 8px 7px 14px;white-space:nowrap}
+.open #notice{bottom:auto;top:calc(var(--band) + 4px)}
+
+#latest{position:absolute;left:50%;transform:translateX(-50%);bottom:74px;width:min(820px,86%);text-align:center;transition:opacity .3s;z-index:2}
+.open #latest{opacity:0;pointer-events:none}
+#latestWho{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint)}
+#latestText{font-size:19px;line-height:1.4;color:#cfe4fa;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;min-height:2.8em}
+#latest .row{display:flex;gap:8px;justify-content:center;margin-top:10px}
+#latest .row button{font-size:13px;padding:4px 12px;color:var(--dim)}
+#btnPending{border-color:var(--warn)!important;color:var(--warn)!important}
+
+#tray{position:absolute;left:24px;right:24px;bottom:14px;display:flex;align-items:center;gap:10px;justify-content:center;z-index:3;min-height:44px}
+.open #tray{left:296px;right:260px;top:calc((var(--band) - 44px)/2);bottom:auto;justify-content:flex-start}
+.trayLabel{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);flex:none}
+#trayItems{display:flex;gap:8px;overflow-x:auto;min-width:0;padding:3px}
+.chip{display:flex;align-items:center;border:1px solid var(--line2);border-radius:10px;background:rgba(12,28,48,.9);flex:none}
+.chip button,.chip a{border:0;background:transparent;border-radius:9px;padding:7px 8px;color:var(--dim);display:inline-flex}
+.chip a:hover,.chip button:hover{color:var(--text);background:rgba(98,227,255,.13)}
+.chip .main{padding-left:10px;font-weight:600;color:var(--text)}
+.chip img{width:36px;height:22px;object-fit:cover;border-radius:3px}
+#btnTrayClear{padding:6px;color:var(--dim);background:transparent;flex:none}
+
+#drawer{position:absolute;left:0;right:0;top:var(--band);bottom:0;display:flex;flex-direction:column;background:linear-gradient(#0a1728,#07111f);border-top:1px solid var(--line2);box-shadow:0 -18px 50px rgba(0,0,0,.5);
+  transform:translateY(103%);visibility:hidden;transition:transform .42s var(--ease),visibility 0s .42s;z-index:4}
+.open #drawer{transform:none;visibility:visible;transition:transform .42s var(--ease)}
+#drawer>header{display:flex;align-items:center;gap:8px;padding:6px 16px;border-bottom:1px solid var(--line)}
+#drawer>header button{font-size:13px;padding:4px 10px;color:var(--dim)}
+#histWrap{position:relative;flex:1;min-height:0;display:flex}
+#history,#traces{flex:1;overflow-y:auto;padding:14px max(16px,calc((100% - 920px)/2))}
+#traces{position:absolute;inset:0;background:#081321}
+.msg{margin:0 0 16px}
+.msg .who{font-size:12px;color:var(--faint);letter-spacing:.07em;text-transform:uppercase;display:flex;gap:12px;align-items:center;margin-bottom:2px}
+.msg .who button{font-size:12px;padding:1px 8px;text-transform:none;letter-spacing:0;color:var(--dim)}
+.msg .who .ok{color:var(--ok);text-transform:none;letter-spacing:0}
+.msg .who .note{text-transform:none;letter-spacing:0}
+.msg .body{font-size:16px;line-height:1.5}
+.msg.you .body{color:#b9d3ee}
+.msg p{margin:0 0 8px}
+.msg table{border-collapse:collapse;margin:6px 0 10px}
+.msg th,.msg td{border:1px solid var(--line2);padding:4px 12px;text-align:left}
+.msg th{background:rgba(98,227,255,.08)}
+.msg a{color:var(--accent)}
+.msg blockquote,.msg pre{margin:6px 0;padding:8px 12px;border-left:3px solid var(--line2);background:rgba(98,227,255,.05);font:inherit;white-space:pre-wrap}
+.msg img{max-height:110px;border-radius:6px;border:1px solid var(--line2);cursor:zoom-in;display:block;margin:4px 0}
+.tr{display:grid;grid-template-columns:20px 1fr auto;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);color:var(--dim)}
+.tr.run{color:var(--ok)}
+.empty{color:var(--faint)}
+#btnNewMsg{position:absolute;right:28px;bottom:12px;background:#0f2a44;border-color:var(--accent);box-shadow:0 6px 20px rgba(0,0,0,.5)}
+#request{margin:8px 16px 0;border:1px solid var(--warn);border-radius:10px;padding:10px 14px;background:rgba(255,194,102,.08);display:flex;gap:12px;align-items:center}
+#request .rq{flex:1;min-width:0}
+#request b{color:var(--warn);font-size:12px;letter-spacing:.07em;text-transform:uppercase}
+#request input{flex:1;min-width:0;background:#061020;border:1px solid var(--line2);border-radius:8px;padding:7px 10px}
+#draft{padding:10px 16px 8px;display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:end}
+#draftAtts{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+#draftText{resize:none;background:#061020;border:1px solid var(--line2);border-radius:8px;padding:8px 10px;height:46px}
+#draftStatus{grid-column:1/-1;font-size:13px;color:var(--faint);min-height:22px;display:flex;gap:10px;align-items:center}
+#draftStatus.fail{color:var(--bad)} #draftStatus.done{color:var(--ok)}
+#draftStatus button{font-size:12px;padding:1px 10px}
+.att{border:1px solid var(--line2);border-radius:8px;background:#061020;padding:4px 4px 4px 8px;display:flex;align-items:center;gap:8px;color:var(--dim);font-size:13px}
+.att img{height:44px;border-radius:4px;display:block}
+.att button{padding:3px;border:0;background:transparent}
+
+dialog{background:#0a1626;color:var(--text);border:1px solid var(--line2);border-radius:14px;padding:20px 22px;max-width:min(92vw,1180px)}
+dialog::backdrop{background:rgba(2,5,10,.72)}
+dialog .row{display:flex;gap:8px;margin-top:14px;justify-content:flex-end;align-items:center}
+dialog label{display:flex;gap:10px;align-items:center;margin:8px 0}
+dialog .warn{color:var(--warn);margin:0 0 10px}
+dialog .hint{color:var(--faint);max-width:46ch}
+#txtArea{width:min(78vw,760px);height:min(52vh,380px);background:#061020;border:1px solid var(--line2);border-radius:8px;padding:10px;resize:none}
+#imgBig{max-width:min(86vw,1120px);max-height:68vh;display:block;border-radius:8px}
+
+/* quiz: every product label and the simulation panel are hidden */
+.quiz #topbar,.quiz #latest,.quiz #tray,.quiz #notice,.quiz #drawer,.quiz #sim,.quiz #simTab,.quiz #mutedCue{display:none!important}
+#quiz{position:absolute;inset:0;z-index:8;display:flex;flex-direction:column;pointer-events:none}
+#quiz>*{pointer-events:auto}
+#quizTop{padding:12px 18px;color:var(--faint);font-size:13px;display:flex;justify-content:space-between;align-items:center}
+#quizCard{margin:auto;max-width:660px;background:rgba(8,18,32,.96);border:1px solid var(--line2);border-radius:14px;padding:22px 28px}
+#quizCard li{margin:2px 0} #quizCard pre{white-space:pre-wrap;font:inherit;color:var(--dim)}
+#quizCard .evs{display:flex;gap:8px;margin-top:14px}
+#quizAns{margin-top:auto;display:flex;gap:10px;justify-content:center;padding:18px}
+#quizAns button{font-size:16px;padding:12px 16px}
+
+/* simulation panel: deliberately not in the product's visual language */
+#sim{width:384px;flex:none;background:#14110b;border-left:2px dashed var(--sim);color:#f1e4cc;overflow-y:auto;font-size:13px;line-height:1.35}
+#sim h1{font-size:13px;letter-spacing:.16em;text-transform:uppercase;color:var(--sim);margin:0;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:1;
+  background:repeating-linear-gradient(135deg,#221b0e 0 10px,#14110b 10px 20px);border-bottom:1px dashed var(--sim)}
+#sim .simNote{margin:8px 12px;color:#bfae8c}
+#sim details{border-top:1px solid #3a2f1a;padding:8px 12px}
+#sim summary{cursor:pointer;font-weight:600;color:#ffd08a;padding:2px 0}
+#sim button,#simTab{font-size:12.5px;padding:4px 8px;border-color:#5a4826;background:#1f1a0f;color:#f1e4cc;border-radius:6px}
+#sim button:hover{border-color:var(--sim)}
+#sim button[aria-pressed="true"]{background:#5c4210;border-color:var(--sim);color:#fff}
+#sim .seg,#sim .evs{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px}
+#sim .lbl{color:#bfae8c;margin-top:6px;display:block}
+#sim label{display:flex;gap:6px;align-items:center;margin:5px 0}
+#sim input[type=range]{flex:1;accent-color:var(--sim)}
+#sim output{min-width:44px;text-align:right}
+#sim pre{font:11.5px/1.4 "Cascadia Code",Consolas,monospace;background:#0c0a06;border:1px solid #3a2f1a;border-radius:6px;padding:6px;overflow:auto;white-space:pre-wrap;color:#d8c9a6;margin:6px 0 0}
+#simLog{height:150px}
+#simTab{position:fixed;right:0;top:42%;writing-mode:vertical-rl;border:2px dashed var(--sim);border-right:0;color:var(--sim);border-radius:8px 0 0 8px;padding:10px 4px;z-index:9;letter-spacing:.14em;text-transform:uppercase}
+
+.rm *{transition:none!important;scroll-behavior:auto!important}
+</style>
+</head>
+<body>
+<div id="shell">
+<main id="app" aria-label="Voice companion">
+  <div id="topbar">
+    <button id="btnSettings" data-i="gear"><span>Settings</span></button>
+    <span class="sp"></span>
+    <button id="btnMic" aria-label="Mute microphone" aria-pressed="false"></button>
+    <button id="btnVoice" aria-label="Voice session" aria-pressed="true"></button>
+  </div>
+
+  <div id="presence">
+    <canvas id="cv" role="img" aria-label="Companion presence"></canvas>
+    <div id="mutedCue" data-i="micOff" hidden><span>Muted</span></div>
+  </div>
+
+  <div id="notice" hidden><span id="noticeText"></span><button id="btnRetry"></button></div>
+
+  <section id="latest" aria-label="Latest message">
+    <div id="latestWho"></div>
+    <div id="latestText"></div>
+    <div class="row">
+      <button id="btnCopyLatest" data-i="copy">Copy</button>
+      <button id="btnShowAll">Show all</button>
+      <button id="btnWrite">Write</button>
+      <button id="btnPending" hidden>Answer the request</button>
+    </div>
+  </section>
+
+  <section id="tray" aria-label="For you" hidden>
+    <span class="trayLabel">For you</span>
+    <div id="trayItems"></div>
+    <button id="btnTrayClear" data-i="x" aria-label="Dismiss everything in the tray" title="Dismiss all"></button>
+  </section>
+
+  <section id="drawer" aria-label="Conversation" inert>
+    <header>
+      <button id="tabHistory" aria-pressed="true">History</button>
+      <button id="tabTraces" data-i="list" aria-pressed="false">Task traces</button>
+      <span class="sp"></span>
+      <button id="btnPin" data-i="pin" aria-pressed="false">Pin</button>
+      <button id="btnCloseDrawer" data-i="x" aria-label="Close the drawer"></button>
+    </header>
+    <div id="histWrap">
+      <div id="history" tabindex="0" role="log" aria-label="History"></div>
+      <div id="traces" tabindex="0" aria-label="Task traces" hidden></div>
+      <button id="btnNewMsg" hidden>↓ New message</button>
+    </div>
+    <div id="request" hidden></div>
+    <div id="draft">
+      <div id="draftAtts"></div>
+      <textarea id="draftText" aria-label="Draft instruction" placeholder="Write an instruction, or paste and drop text and images…"></textarea>
+      <button id="btnAttach" data-i="clip">Attach</button>
+      <button id="btnSend" data-i="send" class="primary" disabled>Send <kbd>Ctrl+Enter</kbd></button>
+      <input type="file" id="fileInput" accept="image/*" multiple hidden>
+      <div id="draftStatus" role="status"></div>
+    </div>
+  </section>
+
+  <div id="quiz" hidden>
+    <div id="quizTop"><span id="quizHud"></span><button id="btnQuizExit">Exit quiz <kbd>Esc</kbd></button></div>
+    <div id="quizCard" hidden></div>
+    <div id="quizAns" role="group" aria-label="Your answer"></div>
+  </div>
+
+  <div id="sr" class="sr" role="status" aria-live="polite"></div>
+  <div id="srNote" class="sr" role="status" aria-live="polite"></div>
+</main>
+
+<button id="simTab" hidden>Simulation</button>
+<aside id="sim" aria-label="Simulation controls">
+  <h1><span>Simulation</span><button id="btnSimHide">Hide »</button></h1>
+  <p class="simNote">Prototype controls, not part of the product. Every event triggered here is simulated.</p>
+  <details open><summary>Session</summary>
+    <div class="evs"><button id="btnPlay">▶ Play the fictional session (loop)</button><button id="btnStop" disabled>■ Stop</button></div>
+    <div id="simStep" class="lbl"></div>
+    <span class="lbl">Events</span><div class="evs" id="simEvents"></div>
+    <label><input type="checkbox" id="chkFail"> Next send fails</label>
+    <label><input type="checkbox" id="chkClip"> Clipboard refuses</label>
+    <span class="lbl">States: set any combination</span>
+    <div id="simSegs"></div>
+    <div class="lbl">Announced status: <b id="simStatus"></b></div>
+    <pre id="simLog" aria-label="Event log"></pre>
+  </details>
+  <details open><summary>Direction</summary><div class="seg" id="simDir"></div></details>
+  <details open><summary>Tuning</summary>
+    <label><input type="checkbox" data-cfg="sound"> Sounds on</label>
+    <span class="lbl">Receipt tone: click to hear and choose</span><div class="seg" data-tone="receipt"></div>
+    <label>Volume <input type="range" min="0" max="1" step="0.05" data-cfg="receiptVol"><output data-out="receiptVol"></output></label>
+    <span class="lbl">Waiting tone: click to hear and choose</span><div class="seg" data-tone="waiting"></div>
+    <label>Volume <input type="range" min="0" max="1" step="0.05" data-cfg="waitingVol"><output data-out="waitingVol"></output></label>
+    <label>Retraction delay <input type="range" min="0.5" max="10" step="0.5" data-cfg="retract"><output data-out="retract"></output></label>
+    <label>Motion at rest <input type="range" min="0.3" max="1.8" step="0.05" data-cfg="rest"><output data-out="rest"></output></label>
+    <label>Motion in activity <input type="range" min="0.3" max="1.8" step="0.05" data-cfg="act"><output data-out="act"></output></label>
+    <label><input type="checkbox" data-cfg="reduced"> Reduced-motion preview</label>
+  </details>
+  <details open><summary>Microphone</summary>
+    <label><input type="checkbox" id="chkMic"> Use my real microphone for the listening state</label>
+    <label><input type="checkbox" data-cfg="micInterrupt"> My voice interrupts the agent (use a headset)</label>
+    <div id="micMsg" class="lbl" role="status"></div>
+  </details>
+  <details open><summary>Quiz</summary>
+    <div class="evs"><button id="btnQuiz">Start the quiz for direction <b id="qDir"></b></button></div>
+    <label><input type="checkbox" data-cfg="quizAloud"> Play speech aloud during the quiz</label>
+    <pre id="quizLast" hidden></pre>
+  </details>
+  <details open><summary>Hand-over</summary>
+    <div class="evs"><button id="btnCopyCfg">Copy my settings</button></div>
+  </details>
+</aside>
+</div>
+
+<dialog id="dlgSettings" aria-labelledby="setTitle">
+  <h2 id="setTitle">Settings</h2>
+  <label><input type="checkbox" data-cfg="sound"> Sounds on</label>
+  <label>Receipt tone volume <input type="range" min="0" max="1" step="0.05" data-cfg="receiptVol"><output data-out="receiptVol"></output></label>
+  <label>Waiting tone volume <input type="range" min="0" max="1" step="0.05" data-cfg="waitingVol"><output data-out="waitingVol"></output></label>
+  <p class="hint">Voice, language and pause settings stay as they are in today's companion; they are outside this prototype.</p>
+  <form method="dialog" class="row"><button>Close</button></form>
+</dialog>
+
+<dialog id="dlgText" aria-labelledby="txtTitle">
+  <h2 id="txtTitle"></h2>
+  <p id="txtWarn" class="warn" hidden>The clipboard refused. The text below is selected: press Ctrl+C to copy it.</p>
+  <textarea id="txtArea" readonly aria-labelledby="txtTitle"></textarea>
+  <form method="dialog" class="row"><button type="button" id="btnTxtCopy" data-i="copy">Copy</button><button>Close</button></form>
+</dialog>
+
+<dialog id="dlgImage" aria-labelledby="imgTitle">
+  <h2 id="imgTitle"></h2>
+  <p id="imgWarn" class="warn" hidden>The clipboard refused the image. Download it instead.</p>
+  <div id="imgBox"></div>
+  <form method="dialog" class="row"><button type="button" id="btnImgCopy" data-i="copy">Copy image</button><a id="imgDl" class="btn" data-i="down">Download</a><button>Close</button></form>
+</dialog>
+
+<script>
+'use strict';
+const CLIPS=/*__CLIPS__*/{};
+
+const $=id=>document.getElementById(id), TAU=Math.PI*2;
+const rnd=(a,b)=>a+Math.random()*(b-a), clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x)), lerp=(a,b,k)=>a+(b-a)*k;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)), pick=a=>a[Math.random()*a.length|0];
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const br=s=>esc(s).replace(/\n/g,'<br>');
+const STOP=Symbol('stop');
+
+const ICON={
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+  mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  micOff:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 3l16 18"/>',
+  power:'<path d="M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0"/>',
+  pin:'<path d="M9 3h6l-1 6 3 3H7l3-3zM12 12v9"/>',
+  x:'<path d="M6 6l12 12M18 6L6 18"/>',
+  copy:'<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+  down:'<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  clip:'<path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/>',
+  doc:'<rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/>',
+  send:'<path d="M4 12l16-8-6 16-3-7z"/>',
+  list:'<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+};
+const ic=n=>`<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+
+/* ---------- fictional content (Example Bank) ---------- */
+const L={
+  askMail:"Prépare-moi un mail pour le sponsor sur la revue de sprint de jeudi.",
+  askChart:"Show me the burndown chart for sprint 14, and refresh the board.",
+  askUpdate:"Update the backlog with the new estimates.",
+  askDemo:"Planifie la démo avec l'équipe conformité.",
+  answerDemo:"Jeudi 17, à 14 heures.",
+  instr:"Why does this export fail? Don't send anything to the team yet.",
+  askStatus:"Give me the full sprint status.",
+  interrupt:"Stop. Just the blocked one.",
+  command:"python tools/update_backlog.py --sprint 14 --apply",
+};
+const EMAIL=`Objet : Revue de sprint 14, les points clés
+
+Bonjour,
+
+Voici les trois points à retenir de la revue de sprint de jeudi :
+
+1. Cinq user stories sont terminées, dont la refonte de la connexion et le téléchargement des relevés.
+2. L'export des paiements est bloqué : nous attendons la validation de l'équipe conformité.
+3. La démo aux métiers est proposée pour le jeudi 17.
+
+Nous avons environ deux jours de retard sur la trajectoire idéale. Je vous propose d'en parler lors de notre point de vendredi.
+
+Bien cordialement,
+Le Product Owner, Example Bank`;
+const INVITE=`Démo du sprint 14, Example Bank
+Jeudi 17, de 14 h 00 à 14 h 45
+Salle Horizon, ou en visio
+Participants : équipe produit, équipe conformité
+Ordre du jour : parcours de connexion, téléchargement des relevés, point sur l'export des paiements`;
+const ROWS=[['Login redesign','Done',8],['Statement download','Done',5],['Biometric sign-in','Done',5],['Transfer limits','Done',3],['Help centre search','Done',3],['Card limits screen','In progress',8],['Notification settings','In progress',5],['Payment export','Blocked: waiting for the compliance sign-off',5]];
+const INTRO="Here's the sprint 14 status. Five stories are done, two are in progress and one is blocked. We are about two days behind the ideal line, and the payment export is the main risk for Thursday's review.";
+const NEXT=['Ask compliance for the sign-off before Wednesday.','Move “Notification settings” to sprint 15 if it is not done by Thursday.'];
+const STATUS={
+  text:`${INTRO}\n\n| Story | Status | Points |\n| --- | --- | --- |\n${ROWS.map(r=>`| ${r.join(' | ')} |`).join('\n')}\n\nNext steps:\n${NEXT.map(s=>'- '+s).join('\n')}\n\nBoard: https://example.com/board/sprint-14`,
+  html:`<p>${esc(INTRO)}</p><table><tr><th>Story</th><th>Status</th><th>Points</th></tr>${ROWS.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table><p><b>Next steps</b></p><ul>${NEXT.map(s=>`<li>${esc(s)}</li>`).join('')}</ul><p>Board: <a href="https://example.com/board/sprint-14" target="_blank" rel="noopener">example.com/board/sprint-14</a></p>`,
+};
+const ITEMS={
+  email:{key:'email',kind:'text',title:'Email to the sponsor',text:EMAIL},
+  invite:{key:'invite',kind:'text',title:'Demo invitation',text:INVITE},
+  chart:{key:'chart',kind:'image',title:'Sprint burndown',name:'sprint-14-burndown.png'},
+  shot:{kind:'image',title:'Export error',name:'export-error.png'},
+};
+
+function drawChart(){
+  const c=document.createElement('canvas'); c.width=1200; c.height=680;
+  const x=c.getContext('2d'), X0=90,Y0=110,W=1040,H=470, px=d=>X0+d/10*W, py=v=>Y0+H-v/42*H;
+  x.fillStyle='#0a1626'; x.fillRect(0,0,1200,680);
+  x.fillStyle='#dcedff'; x.font='600 30px "Segoe UI",sans-serif'; x.fillText('Sprint 14 · burndown',X0,52);
+  x.fillStyle='#9dbcda'; x.font='18px "Segoe UI",sans-serif'; x.fillText('Example Bank · story points remaining, by sprint day',X0,80);
+  x.strokeStyle='#1c3552'; x.lineWidth=1; x.textAlign='right';
+  for(let v=0;v<=40;v+=10){ x.beginPath(); x.moveTo(X0,py(v)); x.lineTo(X0+W,py(v)); x.stroke(); x.fillText(v,X0-12,py(v)+6); }
+  x.textAlign='center'; for(let d=0;d<=10;d++) x.fillText('D'+d,px(d),Y0+H+28);
+  x.setLineDash([12,9]); x.strokeStyle='#8aa4ff'; x.lineWidth=3; x.beginPath(); x.moveTo(px(0),py(42)); x.lineTo(px(10),py(0)); x.stroke();
+  const act=[42,42,39,36,36,32,29,27,22]; x.setLineDash([]); x.strokeStyle='#62e3ff'; x.lineWidth=4; x.beginPath();
+  act.forEach((v,d)=>d?x.lineTo(px(d),py(v)):x.moveTo(px(d),py(v))); x.stroke();
+  x.fillStyle='#62e3ff'; act.forEach((v,d)=>{ x.beginPath(); x.arc(px(d),py(v),6,0,TAU); x.fill(); });
+  x.textAlign='left'; x.fillStyle='#62e3ff'; x.fillText('●  Actual',px(7.2),Y0+24); x.fillStyle='#8aa4ff'; x.fillText('- -  Ideal',px(8.6),Y0+24);
+  x.fillStyle='#ffc266'; x.fillText('about 2 days behind',px(8)+16,py(22)-10);
+  return c;
+}
+function drawShot(){
+  const c=document.createElement('canvas'); c.width=640; c.height=360; const x=c.getContext('2d');
+  x.fillStyle='#e8edf4'; x.fillRect(0,0,640,360); x.fillStyle='#1d3557'; x.fillRect(0,0,640,46);
+  x.fillStyle='#fff'; x.font='600 18px "Segoe UI",sans-serif'; x.fillText('Example Bank · Payment export',18,29);
+  x.fillStyle='#fff'; x.fillRect(80,90,480,210); x.strokeStyle='#c3ccd8'; x.strokeRect(80,90,480,210);
+  x.fillStyle='#c62f45'; x.beginPath(); x.arc(126,146,20,0,TAU); x.fill(); x.fillStyle='#fff'; x.font='700 26px "Segoe UI",sans-serif'; x.fillText('!',121,155);
+  x.fillStyle='#17233a'; x.font='600 22px "Segoe UI",sans-serif'; x.fillText('Export failed',162,153);
+  x.font='16px "Segoe UI",sans-serif'; x.fillStyle='#3d4a60'; x.fillText('Invalid date format in row 12.',108,200); x.fillText('Expected DD/MM/YYYY, found 2026-12-17.',108,226);
+  x.fillStyle='#1d3557'; x.fillRect(440,250,96,34); x.fillStyle='#fff'; x.fillText('Close',466,273);
+  return c;
+}
+const blobOf=c=>new Promise(r=>c.toBlob(r,'image/png'));
+
+/* ---------- settings (remembered when the browser allows it) ---------- */
+const DIRS={A:'Particles',B:'Rings',C:'Liquid orb'};
+const TONE_NAMES={receipt:['Drop','Glass','Wood'],waiting:['Rise','Chime','Hum']};
+const DEF={direction:'A',receipt:0,waiting:0,receiptVol:.5,waitingVol:.5,sound:true,retract:3,rest:1,act:1,
+  reduced:matchMedia('(prefers-reduced-motion: reduce)').matches,simOpen:true,quizAloud:false,micInterrupt:false};
+const CFG={...DEF,...(()=>{try{return JSON.parse(localStorage.getItem('vc-proto'))||{}}catch{return {}}})()};
+const save=()=>{try{localStorage.setItem('vc-proto',JSON.stringify(CFG))}catch{}};
+
+/* ---------- state: five independent dimensions ---------- */
+const S={voiceOn:true,muted:false,poSpeaking:false,  // input
+         speaking:false,                             // playback
+         turn:false,tools:0,                         // work: a turn in progress, and the count of running tool actions
+         pending:null,                               // request: {kind:'question'|'approval',…}
+         conn:'connected'};                          // connection: connected | reconnecting | unavailable
+const UI={drawer:false,pinned:false,pointerIn:false,outSince:null,stick:true,quiz:null};
+const SIM={failNext:false,clipFail:false,poSim:false,poMic:false};
+const SESSION={on:false,tok:0};
+const processing=()=>S.turn&&!S.tools&&!S.pending&&!S.speaking;
+const canHear=()=>S.voiceOn&&!S.muted&&S.conn==='connected';
+
+const T0=performance.now(), LOG=[];
+function log(msg){
+  const s=(performance.now()-T0)/1000|0;
+  LOG.push(`${String(s/60|0).padStart(2,'0')}:${String(s%60).padStart(2,'0')} ${msg}`);
+  const el=$('simLog'); el.textContent=LOG.slice(-40).join('\n'); el.scrollTop=1e6;
+}
+const note=msg=>{ $('srNote').textContent=''; $('srNote').textContent=msg; };
+
+/* ---------- audio: speech clips through an analyser, synthesized tones ---------- */
+let AC,speechAn,speechOut,curSrc=null,playTok=0,playDone=null,level=0,quietMs=0,micAn=null,micStream=null,micHang=0;
+function audio(){
+  if(!AC){ AC=new AudioContext(); speechAn=AC.createAnalyser(); speechAn.fftSize=1024; speechOut=AC.createGain(); speechAn.connect(speechOut).connect(AC.destination); }
+  if(AC.state==='suspended') AC.resume();
+  return AC;
+}
+const buffers={};
+function clipBuffer(id){
+  return buffers[id]??=(async()=>{ const bin=atob(CLIPS[id].b64), u=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i); return audio().decodeAudioData(u.buffer); })();
+}
+async function playClip(id,silent=false){
+  stopSpeech(); const tok=++playTok, buf=await clipBuffer(id); if(tok!==playTok) return;
+  const src=AC.createBufferSource(); src.buffer=buf; src.connect(speechAn); speechOut.gain.value=silent?0:1;
+  curSrc=src; S.speaking=true; sync();
+  await new Promise(res=>{ playDone=res; src.onended=res; src.start(); });
+  if(curSrc===src){ curSrc=null; S.speaking=false; level=0; sync(); }
+}
+function stopSpeech(){   // ends at once: no release, no finishing animation
+  playTok++; if(!curSrc) return;
+  const s=curSrc; curSrc=null; s.onended=null; try{s.stop()}catch{}
+  S.speaking=false; level=0; P.speak=0; playDone?.(); sync();
+}
+const rmsBuf=new Float32Array(1024);
+function rms(an){ an.getFloatTimeDomainData(rmsBuf); let s=0; for(let i=0;i<1024;i++) s+=rmsBuf[i]*rmsBuf[i]; return Math.sqrt(s/1024); }
+
+// Each candidate is one or two soft notes: 30 ms attack, exponential decay, 180–350 ms overall.
+const TONES={
+  receipt:[n=>n(660,0,.22,'sine',.5,880), n=>{n(1046,0,.26,'sine',.34);n(1568,0,.2,'sine',.12)}, n=>n(392,0,.18,'triangle',.5)],
+  waiting:[n=>{n(523,0,.18,'sine',.42);n(698,.15,.2,'sine',.42)}, n=>{n(587,0,.34,'sine',.22);n(784,0,.34,'sine',.3);n(1175,.03,.3,'sine',.13)}, n=>n(330,0,.35,'triangle',.42,392)],
+};
+function playTone(kind,cand,vol){
+  const a=audio(), t0=a.currentTime+.02, out=a.createGain(); out.gain.value=vol; out.connect(a.destination);
+  TONES[kind][cand]((f,at,dur,type,peak,glide)=>{
+    const o=a.createOscillator(), e=a.createGain(); o.type=type; o.frequency.setValueAtTime(f,t0+at);
+    if(glide) o.frequency.exponentialRampToValueAtTime(glide,t0+at+dur);
+    e.gain.setValueAtTime(0,t0+at); e.gain.linearRampToValueAtTime(peak,t0+at+.03); e.gain.exponentialRampToValueAtTime(.001,t0+at+dur);
+    o.connect(e).connect(out); o.start(t0+at); o.stop(t0+at+dur+.03);
+  });
+}
+function playCue(){ const a=audio(), t=a.currentTime+.02, o=a.createOscillator(), e=a.createGain(); o.frequency.value=440; e.gain.setValueAtTime(0,t); e.gain.linearRampToValueAtTime(.25,t+.04); e.gain.exponentialRampToValueAtTime(.001,t+.2); o.connect(e).connect(a.destination); o.start(t); o.stop(t+.25); }
+
+const toneQ=[], PLAYED=[]; let nextTone=0;
+const tone=(kind,why)=>toneQ.push({kind,why});
+function pumpTones(now){   // a tone never masks speech: it waits for the next pause in the clip
+  if(!toneQ.length||now<nextTone||(S.speaking&&quietMs<120)) return;
+  const {kind,why}=toneQ.shift(); nextTone=now+450; PLAYED.push({kind,why,speaking:S.speaking,quietMs:Math.round(quietMs)});
+  log(`♪ ${kind} tone · ${why}${CFG.sound?'':' · sounds are off'}`);
+  if(CFG.sound) playTone(kind,CFG[kind],CFG[kind+'Vol']);
+}
+const acked=new Set(); let lastAck=null;
+function accepted(id,quiet){   // the agent accepted message `id`: one receipt tone per identifier, ever
+  if(acked.has(id)){ if(!quiet) log(`acceptance of ${id} replayed · no second tone`); return; }
+  acked.add(id); lastAck=id; tone('receipt','message '+id);
+}
+
+async function setMic(on){
+  const msg=$('micMsg');
+  if(!on){ micStream?.getTracks().forEach(t=>t.stop()); micStream=micAn=null; SIM.poMic=false; msg.textContent=''; return; }
+  try{
+    if(!navigator.mediaDevices?.getUserMedia) throw new Error('not offered for this page');
+    micStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
+    const a=audio(); micAn=a.createAnalyser(); micAn.fftSize=1024; a.createMediaStreamSource(micStream).connect(micAn);
+    msg.textContent='Microphone on: speak and watch the presence respond. Nothing is recorded or sent.';
+  }catch(e){
+    $('chkMic').checked=false;
+    msg.textContent=`The browser refused the microphone (${e.message||e.name}). Everything else keeps working.`;
+  }
+}
+
+/* ---------- presence ---------- */
+const P={awake:1,po:0,think:0,work:0,speak:0,wait:0,broken:0,trav:[0,0,0],t:0,dt:0,spin:0};
+const NP=620, PT=Array.from({length:NP},(_,i)=>{
+  const u=Math.random()*2-1, a=Math.random()*TAU, s=Math.sqrt(1-u*u);
+  return {x:s*Math.cos(a),y:u,z:s*Math.sin(a),r:.35+.65*Math.cbrt(Math.random()),ph:Math.random()*TAU,sp:.6+Math.random()*.8,g:Math.random(),arm:i%5,ring:Math.random()*TAU};
+});
+const RG=[{r:.42,w:.05,segs:[[0,4.6]],sp:.22,a:0},{r:.62,w:.036,segs:[[0,2.3],[2.9,2.6]],sp:-.15,a:1},{r:.82,w:.026,segs:[[0,1.5],[2.1,1.5],[4.2,1.5]],sp:.1,a:2},{r:1.02,w:.018,segs:[[0,5.2]],sp:-.07,a:3}];
+const simSpeech=t=>clamp(.5+.3*Math.sin(t*10.3)+.22*Math.sin(t*16.7+1.3));
+
+function stepParams(dt){
+  const rm=CFG.reduced, k=tau=>rm?1:1-Math.exp(-dt/tau), broken=S.conn!=='connected';
+  const to=(cur,on,tau)=>{ const goal=on?1:0, v=cur+(goal-cur)*k(tau); return Math.abs(goal-v)<.002?goal:v; };   // settles exactly, so a still form is truly still
+  P.awake=to(P.awake,S.voiceOn,.5);
+  P.think=to(P.think,processing(),.35);
+  P.work=to(P.work,S.tools,.35);
+  for(let i=0;i<3;i++) P.trav[i]=to(P.trav[i],i<S.tools,.3);
+  P.wait=to(P.wait,S.pending,.5);
+  P.broken=to(P.broken,broken,.15);
+  // playback envelope: fast attack, short release, zero when nothing plays
+  const sp=S.speaking?clamp(rms(speechAn)*5.5):0;
+  level=S.speaking?level+(sp-level)*(sp>level?k(.03):k(.16)):0;
+  quietMs=S.speaking&&level<.07?quietMs+dt*1000:0;
+  P.speak=rm?(S.speaking?.55:0):level;
+  // the PO's voice: real microphone when switched on, otherwise the simulated utterance
+  let po=0;
+  if(micAn&&canHear()){
+    po=clamp((rms(micAn)-.015)*9); micHang=po>.3?.45:micHang-dt;
+    const sp2=micHang>0;
+    if(sp2!==SIM.poMic){ SIM.poMic=sp2; if(sp2&&S.speaking&&CFG.micInterrupt) interrupt(); setPo(); }
+  }
+  if(SIM.poSim) po=Math.max(po,simSpeech(P.t));
+  if(rm) po=S.poSpeaking?.6:0;
+  P.po+=(po-P.po)*(po>P.po?k(.05):k(.2));
+  // time stands still for the interrupted form and for reduced motion, and slows when asleep
+  P.dt=rm||broken?0:dt*(.15+.85*P.awake); P.t+=P.dt;
+  P.spin+=P.dt*.9*CFG.act*P.work*(S.speaking?.25:1);   // executing: the whole body turns steadily; the voice keeps priority
+  RG.forEach(o=>o.a+=P.dt*o.sp*CFG.rest*(1-P.work));
+}
+function setPo(){ const v=(SIM.poSim||SIM.poMic)&&canHear(); if(v!==S.poSpeaking){ S.poSpeaking=v; sync(); } }
+
+function glow(g,r,h,a){
+  const gr=g.createRadialGradient(0,0,0,0,0,r); gr.addColorStop(0,`hsla(${h},95%,65%,${a})`); gr.addColorStop(1,`hsla(${h},95%,65%,0)`);
+  g.fillStyle=gr; g.beginPath(); g.arc(0,0,r,0,TAU); g.fill();
+}
+const beat=P=>P.wait*Math.exp(-((CFG.reduced?1.2:P.t%2.6)/2.6)*5);   // slow heartbeat while awaiting
+
+/* A · particles: a cloud that breathes, contracts and stretches */
+function formA(g,R,P){
+  const t=P.t,kR=CFG.rest,kA=CFG.act,small=R<45,rot=t*.16*kR+P.spin,cr=Math.cos(rot),sr=Math.sin(rot),hb=beat(P);
+  const m0=(1+.05*kR*Math.sin(t*1.25)*(1-.6*clamp(P.speak*3)))*(1-.42*P.po), sz=clamp(R/108,.8,1.5);
+  glow(g,R*(1.25+.55*P.speak*kA),lerp(195,238,P.think),.13+.25*P.speak);
+  g.globalCompositeOperation='lighter';
+  for(let i=0;i<NP;i+=small?2:1){
+    const p=PT[i]; let x=(p.x*cr+p.z*sr)*p.r, z=p.z*cr-p.x*sr, y=p.y*p.r+.035*kR*Math.sin(t*p.sp+p.ph), a=.38+.3*(z+1);
+    if(P.think>.01){   // processing: a coordinated inward flow along five arms
+      const q=(t*.22*kA*p.sp+p.ph/TAU)%1, rs=.1+.95*(1-q), th=p.arm*TAU/5+q*2.4+p.g*.45-t*.12;
+      x=lerp(x,Math.cos(th)*rs,P.think); y=lerp(y,Math.sin(th)*rs,P.think); a=lerp(a,.1+.9*Math.sin(Math.PI*q),P.think);
+    }
+    if(P.wait>.01){    // awaiting: the cloud settles into a wide, still halo
+      const e=1+.07*hb; x=lerp(x,Math.cos(p.ring)*(1.22+.1*p.g)*e,P.wait); y=lerp(y,Math.sin(p.ring)*(.3+.035*p.g)*e,P.wait); a=lerp(a,.55+.3*Math.sin(t*1.4+p.ph),P.wait);
+    }
+    const m=m0*(1+P.speak*kA*(.12+.5*p.g));   // speaking: outward with the envelope
+    g.fillStyle=`hsla(${lerp(186+22*p.g,232+26*p.g,P.think)|0},92%,${62+22*P.speak+10*P.wait|0}%,${a.toFixed(2)})`;
+    g.beginPath(); g.arc(x*m*R,y*m*R,((small?.9:1.15)+(z+1)*(small?.35:.75))*sz,0,TAU); g.fill();
+  }
+  for(let k=0;k<3;k++){   // executing: one comet per running action, in steady transit around the cloud
+    const al=P.trav[k]; if(al<.02) continue;
+    const tilt=[-.45,.5,.05][k], ca=Math.cos(tilt), sa=Math.sin(tilt), rx=(1.5-k*.07)*R, ry=(.42+k*.05)*R, head=t*(1.7-k*.22)*kA+k*2.1;
+    g.strokeStyle=`hsla(165,80%,60%,${.2*al})`; g.lineWidth=1; g.beginPath(); g.ellipse(0,0,rx,ry,tilt,0,TAU); g.stroke();
+    for(let j=0;j<34;j++){
+      const th=head-j*.036, ex=Math.cos(th)*rx, ey=Math.sin(th)*ry, f=1-j/34;
+      g.fillStyle=`hsla(${160+8*k},88%,${58+28*f|0}%,${(al*f*.95).toFixed(2)})`;
+      g.beginPath(); g.arc(ex*ca-ey*sa,ex*sa+ey*ca,((small?1.6:4.2)*f+.7)*sz,0,TAU); g.fill();
+    }
+  }
+}
+
+/* B · rings: the core carries the voice, the outer track carries the work */
+function formB(g,R,P){
+  const t=P.t,kR=CFG.rest,kA=CFG.act,hb=beat(P),hue=lerp(190,236,P.think);
+  g.globalCompositeOperation='lighter'; g.lineCap='round';
+  const rc=R*.2*(1-.5*P.po)*(1+1.1*P.speak*kA)*(1+.3*hb)*(1+.05*kR*Math.sin(t*1.25));
+  glow(g,rc*2.8,hue,.3+.5*P.speak);
+  g.fillStyle=`hsla(${hue},95%,${72+20*P.speak|0}%,.9)`; g.beginPath(); g.arc(0,0,rc,0,TAU); g.fill();
+  for(let i=1;i<3;i++){   // speaking: voice waves pushed out of the core by the envelope
+    g.strokeStyle=`hsla(${hue},95%,80%,${(P.speak*.7/i).toFixed(2)})`; g.lineWidth=Math.max(1,R*.012); g.setLineDash([]);
+    g.beginPath(); g.arc(0,0,rc*(1+.42*i),0,TAU); g.stroke();
+  }
+  RG.forEach((o,j)=>{
+    const wave=P.think*.2*kA*Math.sin(Math.PI*((t*.5+j*.17)%1))**2;   // processing: a contraction travelling inward, ring by ring
+    const rr=R*o.r*(1+.02*kR*Math.sin(t*1.25+j))*(1-.24*P.po)*(1-wave)*(1+P.speak*kA*.1*(3-j)/3);
+    const a0=o.a+P.spin+.45*P.think*Math.sin(t*1.3+j*1.4), lw=Math.max(1,R*o.w), al=.9-.14*j;
+    g.lineWidth=lw; g.setLineDash(P.think>.5?[lw*.2,lw*1.9]:[]);
+    g.strokeStyle=`hsla(${hue+8*j},90%,66%,${(al*(1-P.wait)).toFixed(2)})`;
+    for(const [s,len] of o.segs){ g.beginPath(); g.arc(0,0,rr,a0+s,a0+s+len); g.stroke(); }
+    if(P.wait>.01){   // awaiting: every ring stops, its opening turned toward the drawer
+      g.setLineDash([]); g.strokeStyle=`hsla(195,90%,74%,${(al*P.wait).toFixed(2)})`;
+      g.beginPath(); g.arc(0,0,rr,Math.PI/2+.55,Math.PI/2-.55+TAU); g.stroke();
+    }
+  });
+  g.setLineDash([]);
+  if(P.work>.01){   // executing: one comet per running action on the outer track
+    const rt=R*1.24; g.lineWidth=1; g.strokeStyle=`hsla(165,80%,60%,${.18*P.work})`; g.beginPath(); g.arc(0,0,rt,0,TAU); g.stroke();
+    for(let k=0;k<3;k++){
+      const al=P.trav[k]; if(al<.02) continue; const head=t*1.6*kA+k*TAU/3;
+      for(let s=0;s<8;s++){ g.lineWidth=Math.max(1.5,R*.055*(1-s/9)); g.strokeStyle=`hsla(165,88%,${72-3*s}%,${(al*(1-s/8)*.95).toFixed(2)})`; g.beginPath(); g.arc(0,0,rt,head-(s+1)*.11,head-s*.11); g.stroke(); }
+    }
+  }
+}
+
+/* C · liquid orb: a solid form whose outline ripples */
+function formC(g,R,P){
+  const t=P.t,kR=CFG.rest,kA=CFG.act,hb=beat(P),hue=lerp(192,238,P.think),calm=(1-P.wait)*(1-.5*P.po),sk=P.speak*kA;
+  const Rb=R*.78*(1+.035*kR*Math.sin(t*1.25))*(1-.3*P.po)*(1-.1*P.think)*(1+.2*sk)*(1+.07*hb);
+  const amp=[0,0,(.035*kR+.03*P.work)*calm+.07*kA*P.think*Math.sin(t*1.7),(.028*kR+.025*P.work)*calm,.012*kR*calm,sk*.055,sk*.05,sk*.04,sk*.03];
+  const phs=[0,0,t*.4,-t*.33,t*.5,t*4.1,-t*5.3,t*6.7,-t*7.9];
+  const sat=front=>{   // executing: one droplet per running action, orbiting behind and in front of the orb
+    for(let k=0;k<3;k++){
+      const al=P.trav[k]; if(al<.02) continue; const tilt=[-.3,.35,.05][k], rx=R*(1.5+.1*k), ry=R*(.38+.06*k);
+      for(let s=7;s>=0;s--){
+        const th=t*(1.6-.2*k)*kA+k*2.1-s*.13; if((Math.sin(th)>0)!==front) continue;
+        const ex=Math.cos(th)*rx, ey=Math.sin(th)*ry;
+        g.fillStyle=`hsla(165,88%,${72-4*s}%,${(al*(1-s/8)).toFixed(2)})`;
+        g.beginPath(); g.arc(ex*Math.cos(tilt)-ey*Math.sin(tilt),ex*Math.sin(tilt)+ey*Math.cos(tilt),Math.max(1.2,R*.085*(1-s/9)),0,TAU); g.fill();
+      }
+    }
+  };
+  sat(false);
+  glow(g,Rb*(1.5+.5*P.speak),hue,.22+.4*P.speak);
+  g.beginPath();
+  for(let i=0;i<=96;i++){ const th=i/96*TAU; let r=1; for(let k=2;k<9;k++) r+=amp[k]*Math.sin(k*(th-P.spin)+phs[k]); g.lineTo(Math.cos(th)*Rb*r,Math.sin(th)*Rb*r); }
+  g.closePath();
+  const gr=g.createRadialGradient(-Rb*.25,-Rb*.3,Rb*.05,0,0,Rb*1.1);
+  gr.addColorStop(0,`hsla(${hue-8},100%,86%,.95)`); gr.addColorStop(.45,`hsla(${hue},90%,58%,.82)`); gr.addColorStop(1,`hsla(${hue+22},85%,30%,.6)`);
+  g.fillStyle=gr; g.fill(); g.lineWidth=Math.max(1,R*.018); g.strokeStyle=`hsla(${hue-5},100%,82%,.9)`; g.stroke();
+  if(P.po>.02){ g.globalCompositeOperation='destination-out'; g.beginPath(); g.arc(0,0,Rb*.62*P.po,0,TAU); g.fill(); g.globalCompositeOperation='source-over'; }   // listening: a hollow opens with the PO's voice
+  if(P.think>.02) for(let i=0;i<3;i++){   // processing: rings travelling inward inside the orb
+    const q=(t*.45*kA+i/3)%1; g.strokeStyle=`hsla(${hue+20},100%,88%,${(P.think*Math.sin(Math.PI*q)*.75).toFixed(2)})`; g.lineWidth=Math.max(1,R*.02);
+    g.beginPath(); g.arc(0,0,Rb*.86*(1-q),0,TAU); g.stroke();
+  }
+  if(P.wait>.02){ g.strokeStyle=`hsla(195,90%,78%,${.6*P.wait})`; g.lineWidth=Math.max(1,R*.02); g.beginPath(); g.arc(0,0,Rb*1.32,0,TAU); g.stroke(); }   // awaiting: a steady halo around a smooth orb
+  sat(true);
+}
+const FORMS={A:formA,B:formB,C:formC};
+
+function pingRing(g,R,P){   // awaiting: a slow, regular outward ring, shared by the three directions
+  if(P.wait<.02) return;
+  const q=CFG.reduced?.4:(P.t%2.6)/2.6, e=1-(1-q)*(1-q);
+  g.globalCompositeOperation='lighter'; g.setLineDash([]);
+  g.strokeStyle=`hsla(44,95%,74%,${(P.wait*(1-q)*.85).toFixed(3)})`; g.lineWidth=Math.max(1.2,R*.035*(1-q));
+  g.beginPath(); g.arc(0,0,R*(.9+.72*e),0,TAU); g.stroke();
+}
+
+const cv=$('cv'), g=cv.getContext('2d'); let lastT=0;
+const TEAR=[-.06,.09,-.03,.07,-.1,.04,-.05];
+function draw(now){
+  requestAnimationFrame(draw);
+  const dt=Math.min(.05,(now-lastT)/1000||0); lastT=now; stepParams(dt);
+  const w=cv.clientWidth,h=cv.clientHeight,dpr=Math.min(2,devicePixelRatio||1);
+  if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){ cv.width=Math.round(w*dpr); cv.height=Math.round(h*dpr); }
+  g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  const R=Math.min(w,h)*.3, sl=1-P.awake, lost=S.conn!=='connected';
+  const PV=lost?{...P,po:0,think:0,work:0,speak:0,wait:0,trav:[0,0,0]}:P;   // a lost connection never shows activity
+  const form=()=>{
+    g.save(); g.translate(w/2,h/2+R*.55*sl); g.scale(1+.12*sl,1-.88*sl);   // voice off: the form lies down and dims
+    g.globalAlpha=(1-.55*sl)*(1-P.broken*(S.conn==='unavailable'?.7:.4));
+    FORMS[CFG.direction](g,R,PV); pingRing(g,R,PV);
+    g.restore(); g.globalCompositeOperation='source-over';
+  };
+  if(P.broken<.02) return form();
+  for(let i=0;i<7;i++){   // interrupted form: frozen, torn into offset bands; half the bands are gone when unavailable
+    if(S.conn==='unavailable'&&i%2) continue;
+    g.save(); g.beginPath(); g.rect(0,i*h/7+1.5,w,h/7-3); g.clip(); g.translate(TEAR[i]*w*.5*P.broken,0); form(); g.restore();
+  }
+}
+
+/* ---------- conversation ---------- */
+let seq=0; const MSGS=[], IMGS=new Map(), TRACES=[];
+const textOf=h=>{ const d=document.createElement('div'); d.innerHTML=h.replace(/<\/(p|td|th|li|tr|blockquote)>|<br>/g,'$& '); return d.textContent.replace(/\s+/g,' ').trim(); };
+const selIn=el=>{ const s=getSelection(); return !!s&&!s.isCollapsed&&el.contains(s.anchorNode); };
+const toBottom=()=>{ const h=$('history'); h.scrollTop=h.scrollHeight; };
+
+function addMsg(m){
+  m.id??='m'+(++seq); m.preview=m.html?textOf(m.html.replace(/<table[\s\S]*?<\/table>/g,' [table] ')):m.text; MSGS.push(m);
+  const el=document.createElement('article'); el.className='msg '+m.who; el.id=m.id; if(m.lang) el.lang=m.lang;
+  const atts=(m.atts||[]).map(a=>a.kind==='image'?`<img src="${a.url}" alt="${esc(a.title)}" title="Open">`:`<pre>${esc(a.text)}</pre>`).join('');
+  el.innerHTML=`<div class="who" lang="en"><span>${m.who==='you'?'You':'Agent'}${m.lang?' · '+m.lang.toUpperCase():''}</span>${m.who==='you'?'<span class="ok">✓ received by the agent</span>':''}${m.note?`<span class="note">${esc(m.note)}</span>`:''}<button data-copy="${m.id}">Copy</button></div><div class="body">${atts}${m.html??br(m.text)}</div>`;
+  $('history').append(el);
+  // a new message never moves what the PO is reading or selecting
+  if(UI.stick&&!selIn($('history'))) toBottom(); else $('btnNewMsg').hidden=false;
+  renderLatest(); return m;
+}
+function renderLatest(){
+  const m=MSGS.at(-1);
+  $('latestWho').textContent=m?(m.who==='you'?'You':'Agent'):'';
+  $('latestText').textContent=m?m.preview:'Say something, or open the drawer to write.';
+  if(m?.lang) $('latestText').lang=m.lang; else $('latestText').removeAttribute('lang');
+  $('btnCopyLatest').disabled=!m;
+}
+function renderTraces(){
+  $('traces').innerHTML=TRACES.length?TRACES.slice(-60).map(t=>`<div class="tr ${t.t1?'':'run'}"><span>${t.t1?'✓':'●'}</span><span>${esc(t.name)}</span><span>${t.t1?((t.t1-t.t0)/1000).toFixed(1)+' s':'running…'}</span></div>`).join(''):'<p class="empty">No task yet.</p>';
+}
+function resetConversation(){ MSGS.length=0; TRACES.length=0; $('history').innerHTML=''; UI.stick=true; $('btnNewMsg').hidden=true; renderLatest(); renderTraces(); }
+
+/* ---------- clipboard, with a visible way out when it refuses ---------- */
+function flash(el,msg){ if(el._t) return; const h=el.innerHTML; el.textContent=msg; el._t=setTimeout(()=>{ el.innerHTML=h; el._t=0; },1300); }
+async function copyText(text,label,el){
+  try{ if(SIM.clipFail) throw 0; await navigator.clipboard.writeText(text); note(label+' copied'); if(el) flash(el,'Copied ✓'); return true; }
+  catch{ showText(label,text,true); return false; }
+}
+async function copyImage(it,el){
+  try{ if(SIM.clipFail) throw 0; await navigator.clipboard.write([new ClipboardItem({'image/png':it.blob})]); note(it.title+' copied'); if(el) flash(el,'Copied ✓'); return true; }
+  catch{ openImage(it,true); return false; }
+}
+function showText(title,text,refused=false){
+  const d=$('dlgText'); d._text=text; $('txtTitle').textContent=title; $('txtWarn').hidden=!refused; $('txtArea').value=text;
+  if(!d.open) d.showModal(); $('txtArea').focus(); $('txtArea').select();
+}
+function openImage(it,refused=false){
+  const d=$('dlgImage'); d._it=it; $('imgTitle').textContent=it.title; $('imgWarn').hidden=!refused;
+  $('imgBox').innerHTML=`<img id="imgBig" src="${it.url}" alt="${esc(it.title)}">`; $('imgDl').href=it.url; $('imgDl').download=it.name;
+  if(!d.open) d.showModal(); if(refused) $('imgDl').focus();
+}
+
+/* ---------- tray: what the agent hands over ---------- */
+const TRAY=[];
+function handOver(it){ if(TRAY.includes(it)) return; TRAY.push(it); renderTray(); log(`tray ← ${it.title}`); note(`${it.title} is in your tray`); }
+function renderTray(){
+  $('tray').hidden=!TRAY.length;
+  $('trayItems').innerHTML=TRAY.map((it,i)=>{
+    const t=esc(it.title), rm=`<button data-a="rm" aria-label="Dismiss ${t}" title="Dismiss">${ic('x')}</button>`;
+    return it.kind==='text'
+      ? `<div class="chip" data-k="${i}"><button class="main" data-a="copy" title="Copy to the clipboard">${ic('doc')}<span>${t}</span></button><button data-a="view" aria-label="View ${t}" title="View the text">${ic('eye')}</button>${rm}</div>`
+      : `<div class="chip" data-k="${i}"><button class="main" data-a="open" title="Open at full size"><img src="${it.url}" alt=""><span>${t}</span></button><button data-a="copy" aria-label="Copy ${t}" title="Copy the image">${ic('copy')}</button><a data-a="dl" href="${it.url}" download="${it.name}" aria-label="Download ${t}" title="Download">${ic('down')}</a>${rm}</div>`;
+  }).join('');
+}
+$('trayItems').addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]'); if(!b) return; const it=TRAY[b.parentNode.dataset.k], a=b.dataset.a;
+  if(a==='rm'){ TRAY.splice(TRAY.indexOf(it),1); renderTray(); ($('trayItems').querySelector('button')||$('btnShowAll')).focus(); }
+  else if(a==='view') showText(it.title,it.text);
+  else if(a==='open') openImage(it);
+  else if(a==='copy') it.kind==='text'?copyText(it.text,it.title,b.querySelector('span')):copyImage(it,null).then(ok=>ok&&log('image copied'));
+});
+$('btnTrayClear').onclick=()=>{ TRAY.length=0; renderTray(); $('btnShowAll').focus(); };
+
+/* ---------- draft: text, images and an instruction, sent together and only on purpose ---------- */
+const DRAFT={id:null,atts:[]};
+const draftOpen=()=>DRAFT.atts.length>0||$('draftText').value.trim()!=='';
+function addAtt(a){ DRAFT.atts.push(a); renderDraft(); openDrawer(); }
+function addImageFile(f){ const it={kind:'image',title:f.name||'Pasted image',name:f.name||'image.png',url:URL.createObjectURL(f),blob:f}; IMGS.set(it.url,it); addAtt(it); }
+function renderDraft(){
+  $('draftAtts').innerHTML=DRAFT.atts.map((a,i)=>{
+    const label=a.kind==='image'?a.title:'pasted text';
+    return `<div class="att">${a.kind==='image'?`<img src="${a.url}" alt="${esc(a.title)}">`:`${ic('doc')}<span>${esc(a.text.slice(0,70))}${a.text.length>70?'…':''} · ${a.text.split('\n').length} line(s)</span>`}<button data-rm="${i}" aria-label="Remove ${esc(label)}" title="Remove">${ic('x')}</button></div>`;
+  }).join('');
+  $('btnSend').disabled=!draftOpen()||sending;
+}
+const HINT='Send with the button, Ctrl+Enter, or by saying “Send it now” / “Envoie maintenant”.';
+function draftStatus(msg,cls='',retry=false){ const el=$('draftStatus'); el.className=cls; el.innerHTML=esc(msg)+(retry?'<button id="btnRetrySend">Retry</button>':''); }
+let sending=false, replyTok=0;
+async function sendDraft(via){
+  if(sending||!draftOpen()) return;
+  sending=true; DRAFT.id??='m'+(++seq); renderDraft(); draftStatus('Sending…');
+  await sleep(450); sending=false;
+  if(SIM.failNext){   // simulated refusal: nothing is lost, the same message can be retried
+    SIM.failNext=false; $('chkFail').checked=false; renderDraft(); log(`send failed (simulated) · draft kept as ${DRAFT.id}`);
+    return draftStatus('Not delivered: the agent did not accept it. Your draft is kept.','fail',true);
+  }
+  const instr=$('draftText').value.trim(), atts=DRAFT.atts, id=DRAFT.id, steering=S.turn;
+  DRAFT.id=null; DRAFT.atts=[]; $('draftText').value=''; renderDraft();
+  addMsg({id,who:'you',atts,html:br(instr),text:[...atts.map(a=>a.kind==='text'?a.text:`[image: ${a.name}]`),instr].filter(Boolean).join('\n\n'),note:steering?'sent while the agent was working: it steers the current task':''});
+  draftStatus('Sent as one message, received by the agent.','done'); setTimeout(()=>{ if(!draftOpen()&&!sending) draftStatus(HINT); },3500);
+  log(`draft sent via ${via} as one message ${id}`); accepted(id); S.turn=true; sync(); if(!SESSION.on) autoReply();
+}
+async function autoReply(){   // outside the scripted session, a short spoken acknowledgement closes the turn
+  const tok=++replyTok; await sleep(rnd(1600,2800)); while(S.speaking&&tok===replyTok) await sleep(200);
+  if(tok!==replyTok||SESSION.on||UI.quiz||!S.turn||S.pending||S.tools) return;
+  await agentSay('en_ack'); if(tok===replyTok&&!SESSION.on) endTurn();
+}
+$('draftAtts').addEventListener('click',e=>{ const b=e.target.closest('[data-rm]'); if(b){ DRAFT.atts.splice(+b.dataset.rm,1); renderDraft(); $('draftText').focus(); } });
+$('draftStatus').addEventListener('click',e=>{ if(e.target.id==='btnRetrySend') sendDraft('retry'); });
+$('draftText').addEventListener('input',renderDraft);
+$('btnSend').onclick=()=>sendDraft('the Send button');
+$('btnAttach').onclick=()=>$('fileInput').click();
+$('fileInput').onchange=e=>{ [...e.target.files].forEach(addImageFile); e.target.value=''; };
+document.addEventListener('paste',e=>{
+  if(UI.quiz||document.querySelector('dialog[open]')) return;
+  const imgs=[...e.clipboardData.files].filter(f=>f.type.startsWith('image/'));
+  if(imgs.length){ e.preventDefault(); imgs.forEach(addImageFile); return; }
+  const text=e.clipboardData.getData('text/plain'); if(!text) return;
+  const field=e.target.matches?.('input,textarea'), block=text.includes('\n')||text.length>200;
+  if(field&&!(e.target===$('draftText')&&block)) return;   // a short text typed into a field stays ordinary typing
+  e.preventDefault(); addAtt({kind:'text',text});
+});
+const app=$('app');
+app.addEventListener('dragover',e=>{ e.preventDefault(); app.classList.add('drag'); UI.pointerIn=true; });
+app.addEventListener('dragleave',e=>{ if(!app.contains(e.relatedTarget)) app.classList.remove('drag'); });
+app.addEventListener('drop',e=>{
+  e.preventDefault(); app.classList.remove('drag');
+  const imgs=[...e.dataTransfer.files].filter(f=>f.type.startsWith('image/')), text=e.dataTransfer.getData('text/plain');
+  if(imgs.length) imgs.forEach(addImageFile); else if(text) addAtt({kind:'text',text});
+});
+
+/* ---------- requests: each keeps its own explicit answer path ---------- */
+function request(kind,o){
+  if(S.pending) resolveRequest('superseded');
+  return new Promise(done=>{
+    S.pending={kind,id:'r'+(++seq),done,...o};
+    if(kind==='approval') tone('waiting','unspoken approval '+S.pending.id); else log('spoken question · no waiting tone');
+    sync(); openDrawer();
+  });
+}
+function resolveRequest(ans){ const p=S.pending; if(!p) return; S.pending=null; sync(); p.done?.(ans); }
+function renderRequest(){
+  const p=S.pending, el=$('request');
+  if(!p||p.quiz){ el.hidden=true; el.dataset.id=''; return; }
+  el.hidden=false; if(el.dataset.id===p.id) return; el.dataset.id=p.id;
+  el.innerHTML=p.kind==='approval'
+    ? `<div class="rq"><b>Approval needed</b><div>The agent wants to run <code>${esc(p.command)}</code></div></div><button data-ans="approve" class="primary">Approve</button><button data-ans="decline">Decline</button>`
+    : `<div class="rq"><b>The agent asked</b><div lang="fr">${esc(p.text)}</div></div><input id="ansText" aria-label="Your answer" placeholder="Type your answer, or just say it"><button data-ans="text" class="primary">Answer</button>`;
+}
+function answer(a){
+  const p=S.pending; if(!p) return;
+  if(a==='text'){
+    const v=$('ansText').value.trim(); if(!v) return $('ansText').focus();
+    const m=addMsg({who:'you',text:v}); resolveRequest(v); accepted(m.id); S.turn=true; sync(); if(!SESSION.on) autoReply();
+  }else{
+    acked.add(addMsg({who:'you',text:`${a==='approve'?'Approved':'Declined'}: ${p.command}`}).id);   // a click on a request is not a message: no receipt tone, now or on a replay
+    resolveRequest(a); S.turn=true; sync();
+    if(!SESSION.on) (async()=>{ if(a==='approve'){ const t=toolStart('Run update_backlog.py'); await sleep(2400); toolEnd(t); await agentSay('en_done'); } else await agentSay('en_declined'); if(!SESSION.on) endTurn(); })();
+  }
+}
+$('request').addEventListener('click',e=>{ if(e.target.dataset.ans) answer(e.target.dataset.ans); });
+$('request').addEventListener('keydown',e=>{ if(e.key==='Enter'&&e.target.id==='ansText'){ e.preventDefault(); answer('text'); } });
+
+/* ---------- drawer ---------- */
+function openDrawer(){   // never takes the focus and never touches the draft
+  if(UI.drawer||UI.quiz) return;
+  UI.drawer=true; UI.outSince=null; app.classList.add('open'); $('drawer').inert=false; $('latest').inert=true; if(UI.stick) toBottom();
+}
+function closeDrawer(){   // keeps the draft and the reading position
+  if(!UI.drawer) return;
+  const had=$('drawer').contains(document.activeElement);
+  UI.drawer=false; app.classList.remove('open'); $('latest').inert=false; $('drawer').inert=true; if(had) $('btnShowAll').focus();
+}
+const keepOpen=()=>UI.pinned||draftOpen()||!!S.pending||$('dlgImage').open||selIn($('drawer'))
+  ||(document.hasFocus()&&$('drawer').contains(document.activeElement)&&document.activeElement.matches('input,textarea'));
+setInterval(()=>{
+  const now=performance.now();
+  // retraction: only once the pointer has left the window, after the grace delay, and never while something keeps it open
+  if(UI.drawer&&!UI.pointerIn&&!keepOpen()){ UI.outSince??=now; if(now-UI.outSince>=CFG.retract*1000){ closeDrawer(); log('drawer retracted'); } } else UI.outSince=null;
+  pumpTones(now);
+},100);
+const root=document.documentElement;
+root.addEventListener('mouseleave',()=>UI.pointerIn=false);
+root.addEventListener('mouseenter',()=>UI.pointerIn=true);
+document.addEventListener('mousemove',()=>UI.pointerIn=true,{passive:true});
+$('history').addEventListener('scroll',()=>{ const h=$('history'); UI.stick=h.scrollHeight-h.scrollTop-h.clientHeight<24; if(UI.stick) $('btnNewMsg').hidden=true; });
+new ResizeObserver(()=>{ if(UI.stick) toBottom(); }).observe($('history'));
+$('history').addEventListener('click',e=>{
+  const b=e.target.closest('[data-copy]'); if(b) return copyText(MSGS.find(m=>m.id===b.dataset.copy).text,'Message',b);
+  if(e.target.tagName==='IMG') openImage(IMGS.get(e.target.getAttribute('src')));
+});
+function setTab(traces){ $('traces').hidden=!traces; $('history').inert=traces; $('tabHistory').setAttribute('aria-pressed',!traces); $('tabTraces').setAttribute('aria-pressed',traces); }
+$('tabHistory').onclick=()=>setTab(false);
+$('tabTraces').onclick=()=>setTab(true);
+$('btnNewMsg').onclick=()=>{ toBottom(); $('btnNewMsg').hidden=true; };
+$('btnShowAll').onclick=()=>{ openDrawer(); $('history').focus(); };
+$('btnWrite').onclick=()=>{ openDrawer(); $('draftText').focus(); };
+$('btnPending').onclick=openDrawer;
+$('btnCloseDrawer').onclick=closeDrawer;
+$('btnPin').onclick=()=>{ UI.pinned=!UI.pinned; $('btnPin').setAttribute('aria-pressed',UI.pinned); };
+$('btnCopyLatest').onclick=()=>{ const m=MSGS.at(-1); if(m) copyText(m.text,'Latest message',$('btnCopyLatest')); };   // always the complete text, never the shortened preview
+$('btnSettings').onclick=()=>$('dlgSettings').showModal();
+$('btnTxtCopy').onclick=()=>copyText($('dlgText')._text,$('txtTitle').textContent,$('btnTxtCopy'));
+$('btnImgCopy').onclick=()=>copyImage($('dlgImage')._it,$('btnImgCopy'));
+
+/* ---------- events: the simulated agent and the simulated PO ---------- */
+function setVoice(on){ S.voiceOn=on; if(!on) stopSpeech(); setPo(); sync(); }
+function setMuted(m){ S.muted=m; setPo(); sync(); }
+function setConn(c){
+  if(S.conn===c) return; const was=S.conn; S.conn=c;
+  if(c!=='connected') stopSpeech();
+  else if(was!=='connected'){ MSGS.filter(m=>m.who==='you').forEach(m=>accepted(m.id,true)); log('reconnected · history replayed · no receipt tone'); }
+  setPo(); sync();
+}
+function interrupt(){ if(!S.speaking) return; stopSpeech(); log('interruption · playback stopped at once'); }
+function toolStart(name){ const tr={name,t0:performance.now(),t1:0}; TRACES.push(tr); S.tools++; S.turn=true; sync(); renderTraces(); return tr; }
+function toolEnd(tr=TRACES.findLast(t=>!t.t1)){ if(!tr||tr.t1) return; tr.t1=performance.now(); S.tools=Math.max(0,S.tools-1); sync(); renderTraces(); }
+function clearTools(){ TRACES.forEach(t=>t.t1||=performance.now()); S.tools=0; renderTraces(); }   // ends every action, whether or not it has a trace
+function endTurn(){ S.turn=false; sync(); }
+function neutralWork(){ clearTools(); replyTok++; S.turn=false; SIM.poSim=false; resolveRequest('cancelled'); stopSpeech(); setPo(); sync(); }
+
+async function agentSay(clip,o={}){   // the written answer goes to the history; the clip is its spoken version
+  const c=CLIPS[clip];
+  addMsg({who:'agent',lang:c.lang,text:o.text??c.text,html:o.html,atts:o.atts,note:o.text?'the spoken version is shorter':''});
+  if(o.tray) handOver(o.tray);
+  if(S.voiceOn&&S.conn==='connected') await playClip(clip); else log('voice is off or lost · the answer is shown as text only');
+}
+const SAY={
+  mail:()=>agentSay('fr_mail',{tray:ITEMS.email,text:CLIPS.fr_mail.text+'\n\n'+EMAIL,html:`<p>${esc(CLIPS.fr_mail.text)}</p><blockquote>${esc(EMAIL)}</blockquote>`}),
+  chart:()=>agentSay('en_chart',{tray:ITEMS.chart,atts:[ITEMS.chart]}),
+  status:()=>agentSay('en_status',STATUS),
+};
+async function poUtter(text,lang){   // a simulated spoken utterance by the PO
+  if(!canHear()){ log('PO speech not heard: voice off, muted or disconnected'); return; }
+  if(S.speaking) interrupt();   // speaking over the agent stops it
+  SIM.poSim=true; setPo(); log(`PO says (${lang}, simulated): “${text}”`);
+  await sleep(clamp(text.length*55,1200,4200)); SIM.poSim=false; setPo();
+  await sleep(350);             // end of the utterance, then submission
+  if(draftOpen()){              // a draft is open: the words join it and nothing is sent, pause or not
+    const t=$('draftText'); t.value=(t.value.trim()+' '+text).trim(); renderDraft(); log('utterance kept in the open draft · nothing sent'); return;
+  }
+  const m=addMsg({who:'you',text,lang});
+  if(S.pending?.kind==='question') resolveRequest(text);
+  accepted(m.id); S.turn=true; sync(); if(!SESSION.on) autoReply();
+}
+async function sendPhrase(lang='en'){   // the fixed send phrase only counts while a draft is open
+  if(!canHear()) return log('PO speech not heard: voice off, muted or disconnected');
+  const ph=lang==='fr'?'Envoie maintenant':'Send it now';
+  SIM.poSim=true; setPo(); log(`PO says the send phrase (simulated): “${ph}”`); await sleep(900); SIM.poSim=false; setPo(); await sleep(250);
+  if(draftOpen()) return sendDraft('the spoken send phrase');
+  log('no draft is open · the phrase is ordinary speech');
+}
+
+/* ---------- everything on screen that follows the state ---------- */
+function statusText(){
+  const n=S.tools, acts=`${n} action${n>1?'s':''}`;
+  if(S.conn==='reconnecting') return 'Voice connection lost, reconnecting';
+  if(S.conn==='unavailable') return 'Voice unavailable';
+  let s=S.speaking?(n?`Speaking while ${acts} run${n>1?'':'s'}`:'Speaking')
+    :S.pending?(S.pending.kind==='approval'?'Waiting for your approval':'Waiting for your answer')+(n?`, ${acts} running`:'')
+    :n?`Running ${acts}`:S.turn?'Processing your message'
+    :!S.voiceOn?'Voice off':S.poSpeaking?'Hearing you':S.muted?'Ready':'Listening';
+  if(S.voiceOn&&S.muted) s+=', microphone muted'; else if(!S.voiceOn&&s!=='Voice off') s+=', voice off';
+  return s;
+}
+function setBtn(id,icon,label,pressed){ const b=$(id); if(b.dataset.s!==icon+label){ b.dataset.s=icon+label; b.innerHTML=ic(icon)+`<span>${label}</span>`; } b.setAttribute('aria-pressed',pressed); }
+const CUR={
+  input:()=>!S.voiceOn?'off':S.muted?'muted':S.poSpeaking?'po':'listening',
+  playback:()=>S.speaking?'speaking':'silent',
+  work:()=>S.tools?String(Math.min(3,S.tools)):processing()?'processing':'idle',
+  pending:()=>S.pending?S.pending.kind:'none',
+  conn:()=>S.conn,
+};
+let lastStatus='';
+function sync(){
+  const lost=S.conn!=='connected';
+  setBtn('btnVoice','power',S.voiceOn?'Voice on':'Voice off',S.voiceOn);
+  setBtn('btnMic',S.muted?'micOff':'mic',S.muted?'Muted':'Mic on',S.muted); $('btnMic').disabled=!S.voiceOn;
+  $('mutedCue').hidden=!(S.muted&&S.voiceOn);
+  $('notice').hidden=!lost; cv.classList.toggle('broken',lost);
+  if(lost){ const re=S.conn==='reconnecting'; $('noticeText').textContent=re?'Voice connection lost. Reconnecting…':'Voice is unavailable. You can still read, write and copy.'; $('btnRetry').textContent=re?'Retry now':'Reconnect'; }
+  renderRequest(); $('btnPending').hidden=!S.pending;
+  const st=statusText(); $('simStatus').textContent=st;
+  if(!UI.quiz&&st!==lastStatus){ lastStatus=st; $('sr').textContent=st; }   // announced to screen readers; silent during the quiz
+  document.querySelectorAll('#simSegs button').forEach(b=>b.setAttribute('aria-pressed',CUR[b.dataset.dim]()===b.dataset.v));
+  $('btnPlay').disabled=SESSION.on; $('btnStop').disabled=!SESSION.on;
+}
+$('btnVoice').onclick=()=>setVoice(!S.voiceOn);
+$('btnMic').onclick=()=>setMuted(!S.muted);
+$('btnRetry').onclick=async()=>{ setConn('reconnecting'); log('recovery requested · simulated success'); await sleep(1600); if(S.conn==='reconnecting') setConn('connected'); };
+
+/* ---------- the fictional session, looped with randomized timing ---------- */
+function startSession(){
+  if(SESSION.on) return; SESSION.on=true; const tok=++SESSION.tok;
+  const ck=async p=>{ const r=await p; if(tok!==SESSION.tok) throw STOP; return r; };
+  (async()=>{ try{ for(;;) await script(ck); }catch(e){ if(e!==STOP) throw e; } })(); sync();
+}
+function stopSession(){ if(!SESSION.on) return; SESSION.on=false; SESSION.tok++; neutralWork(); $('simStep').textContent=''; log('session stopped'); }
+async function script(ck){
+  const w=(a,b)=>ck(sleep(rnd(a,b))), step=s=>{ $('simStep').textContent='Now playing: '+s; log('— '+s); };
+  let a,b,ans;
+  if(!UI.drawer) resetConversation();   // start over, unless the PO is reading
+  setConn('connected'); setVoice(true); setMuted(false); await w(1500,3000);
+
+  step('1/8 · email for the sponsor (FR)');
+  await ck(poUtter(L.askMail,'fr')); await w(1800,3200);
+  a=toolStart('Read backlog/sprint-14.md'); await w(2200,3600); toolEnd(a); await w(700,1300);
+  await ck(SAY.mail()); endTurn(); await w(3000,5500);
+
+  step('2/8 · burndown chart (EN): two actions overlap, speech over work');
+  await ck(poUtter(L.askChart,'en')); await w(1200,2200);
+  a=toolStart('Sync sprint board'); await w(900,1500); b=toolStart('Render burndown chart'); await w(2200,3400); toolEnd(b); await w(500,900);
+  const said=SAY.chart(); await w(3500,5000); toolEnd(a); await ck(said); endTurn(); await w(3000,5500);
+
+  step('3/8 · approval for a command: waiting tone, the drawer opens');
+  await ck(poUtter(L.askUpdate,'en')); await w(1500,2600);
+  ans=await ck(Promise.race([request('approval',{command:L.command}),sleep(rnd(7000,10000)).then(()=>'late')]));
+  if(ans==='late'){ log('simulated: the PO approves'); answer('approve'); ans='approve'; }
+  if(ans==='approve'){ a=toolStart('Run update_backlog.py'); await w(2200,3400); toolEnd(a); await w(400,800); await ck(agentSay('en_done')); }
+  else await ck(agentSay('en_declined'));
+  endTurn(); await w(3000,5000);
+
+  step('4/8 · spoken question (FR): the drawer opens, no tone');
+  await ck(poUtter(L.askDemo,'fr')); await w(1500,2500);
+  const asked=request('question',{text:CLIPS.fr_question.text}); await ck(agentSay('fr_question'));
+  ans=await ck(Promise.race([asked,sleep(rnd(3500,6000)).then(()=>'late')]));
+  if(ans==='late'){ await ck(poUtter(L.answerDemo,'fr')); resolveRequest('late'); }
+  S.turn=true; sync(); await w(1400,2400);
+  a=toolStart('Create calendar invitation'); await w(1600,2600); toolEnd(a); await w(400,800);
+  await ck(agentSay('fr_demo',{tray:ITEMS.invite})); endTurn(); await w(3000,5000);
+
+  step('5/8 · draft: pasted image, spoken instruction, spoken send phrase');
+  if(draftOpen()) log('step skipped: you have a draft open');
+  else{
+    addAtt(ITEMS.shot); log('simulated: the PO pastes a screenshot'); await w(1800,2800);
+    await ck(poUtter(L.instr,'en')); await w(1800,2800);   // an ordinary pause: the draft stays
+    await ck(sendPhrase('en')); await w(1800,2800);
+    a=toolStart('Read export/template.xlsx'); await w(2000,3200); toolEnd(a); await w(400,800);
+    await ck(agentSay('en_export')); endTurn(); await w(3000,5000);
+  }
+
+  step('6/8 · mute while the agent works, long answer, interruption');
+  await ck(poUtter(L.askStatus,'en')); await w(1200,2000);
+  a=toolStart('Read sprint board'); await w(900,1500); setMuted(true); log('simulated: the PO mutes the microphone'); await w(2400,3600); toolEnd(a); await w(500,900);
+  SAY.status(); await w(2500,3500); setMuted(false); log('simulated: the PO unmutes'); await w(2500,4500);
+  await ck(poUtter(L.interrupt,'en')); await w(1300,2200);
+  await ck(agentSay('en_blocked')); endTurn(); await w(3000,5000);
+
+  step('7/8 · the connection drops and recovers');
+  setConn('reconnecting'); await w(3200,4800);
+  if(Math.random()<.5){ setConn('unavailable'); await w(3000,4500); setConn('reconnecting'); await w(1500,2500); }
+  setConn('connected'); await w(3500,6000);
+
+  step('8/8 · voice off, then on again');
+  setVoice(false); await w(4500,7000); setVoice(true); await w(2500,4500);
+}
+
+/* ---------- quiz: five states, no label, two passes of ten draws ---------- */
+const QS=['Speaking','Processing','Executing','Speaking + executing','Awaiting you'], QCLIPS=['en_chart','en_status','fr_mail','fr_demo','en_export'], QRES={};
+const QINTRO=[
+  ()=>`<h2>Quiz · pass 1 of 2 · looking straight at it</h2><p>Ten states play, about four seconds each, with every label hidden. After each one, say what you saw: click a button or press <kbd>1</kbd> to <kbd>5</kbd>. You may answer as soon as you recognize it. The score comes at the end.</p><ol>${QS.map(s=>`<li>${s}</li>`).join('')}</ol>${CFG.quizAloud?'':'<p>Speech is silent during the quiz, so that you judge the movement and not the sound.</p>'}`,
+  ()=>`<h2>Pass 2 of 2 · from the corner of the eye</h2><p>Now look at your main monitor and keep this screen at the edge of your vision. A soft cue sounds when it is time to answer: press <kbd>1</kbd> to <kbd>5</kbd> without looking.</p><p>Keep this window active: if you click elsewhere, the keys no longer reach it.</p>`,
+];
+function quizAnswer(i){ const q=UI.quiz; if(q?.onAns){ const f=q.onAns; q.onAns=null; f(i); } }
+function quizState(i){   // sets the raw state: no drawer, no tone, no message
+  clearTools(); S.turn=false; S.pending=null; stopSpeech();
+  if(i===0||i===3) playClip(pick(QCLIPS),!CFG.quizAloud);
+  if(i===1) S.turn=true;
+  if(i===2||i===3) S.tools=1+(Math.random()<.5);
+  if(i===4) S.pending={kind:'question',quiz:true};
+  sync();
+}
+function quizCard(html,btns){   // resolves with the index of the button pressed
+  const c=$('quizCard'); c.hidden=false; c.innerHTML=html+`<div class="evs">${btns.map((b,i)=>`<button data-b="${i}"${i?'':' class="primary"'}>${b}</button>`).join('')}</div>`;
+  c.querySelector('button').focus();
+  return new Promise(res=>c.onclick=e=>{ const b=e.target.closest('[data-b]'); if(b){ c.hidden=true; res(+b.dataset.b); } });
+}
+async function startQuiz(){
+  stopSession(); neutralWork(); closeDrawer(); setConn('connected'); setVoice(true); setMuted(false);
+  const q=UI.quiz={dir:CFG.direction,res:[[],[]],onAns:null}, ck=async p=>{ const r=await p; if(UI.quiz!==q) throw STOP; return r; };
+  $('shell').classList.add('quiz'); $('quiz').hidden=false; $('quizHud').textContent=''; QCLIPS.forEach(clipBuffer);
+  $('quizAns').innerHTML=QS.map((s,i)=>`<button data-q="${i}" disabled><kbd>${i+1}</kbd> ${s}</button>`).join('');
+  const asking=on=>{ $('quizAns').querySelectorAll('button').forEach(b=>b.disabled=!on); return on?new Promise(r=>q.onAns=r):(q.onAns=null); };
+  try{
+    for(let p=0;p<2;p++){
+      await ck(quizCard(QINTRO[p](),[`Start pass ${p+1}`]));
+      // each state twice, shuffled: every state is tested in every pass
+      const draws=[0,0,1,1,2,2,3,3,4,4].map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(x=>x[1]);
+      for(let n=0;n<10;n++){
+        const hud=`Quiz · direction ${q.dir} · pass ${p+1} of 2 · draw ${n+1} of 10`; $('quizHud').textContent=hud;
+        asking(false); await ck(sleep(n?rnd(1300,2200):rnd(2800,3400)));
+        quizState(draws[n]); const got=asking(true);
+        let v=await ck(Promise.race([got,sleep(4200).then(()=>-1)]));
+        quizState(-1);
+        if(v<0){ if(p) playCue(); $('quizHud').textContent=hud+' · your answer?'; v=await ck(got); }
+        q.res[p].push([draws[n],v]);
+      }
+    }
+    asking(false); $('quizHud').textContent='';
+    const sc=q.res.map(r=>r.filter(([x,y])=>x===y).length), ok=sc.every(s=>s>=8), conf={};
+    q.res.forEach((r,p)=>r.forEach(([x,y])=>{ if(x!==y) (conf[`${QS[x]} taken for ${QS[y]}`]??=[0,0])[p]++; }));
+    const lines=Object.entries(conf).map(([k,[s,c]])=>`${k}: ${[s&&`${s}× straight`,c&&`${c}× corner of the eye`].filter(Boolean).join(', ')}`);
+    const txt=`Quiz · direction ${q.dir} (${DIRS[q.dir]})\npass 1, straight: ${sc[0]}/10\npass 2, corner of the eye: ${sc[1]}/10\nresult: ${ok?'success':'not yet, it needs 8/10 in each pass'}\nconfusions: ${lines.join('; ')||'none'}`;
+    QRES[q.dir]=txt; $('quizLast').hidden=false; $('quizLast').textContent=Object.values(QRES).join('\n\n');
+    for(;;){
+      const b=await ck(quizCard(`<h2>${ok?'Success':'Not yet'} · direction ${q.dir} (${DIRS[q.dir]})</h2><p>Pass 1, looking straight: <b>${sc[0]}/10</b> ${sc[0]>=8?'✓':'✗'}<br>Pass 2, corner of the eye: <b>${sc[1]}/10</b> ${sc[1]>=8?'✓':'✗'}</p><p>Success is at least 8 of 10 in each pass.</p>${lines.length?`<p><b>Confusions</b></p><ul>${lines.map(l=>`<li>${l}</li>`).join('')}</ul>`:'<p>No confusion.</p>'}`,['Close','Copy results','Run again']));
+      if(b===1){ $('quizCard').hidden=false; await copyText(txt,'Quiz results'); continue; }
+      exitQuiz(); if(b===2) startQuiz(); return;
+    }
+  }catch(e){ if(e!==STOP) throw e; }
+}
+function exitQuiz(){ if(!UI.quiz) return; UI.quiz=null; $('shell').classList.remove('quiz'); $('quiz').hidden=true; $('quizCard').hidden=true; quizState(-1); lastStatus=''; sync(); }
+$('quizAns').addEventListener('click',e=>{ const b=e.target.closest('[data-q]'); if(b) quizAnswer(+b.dataset.q); });
+$('btnQuizExit').onclick=exitQuiz;
+$('btnQuiz').onclick=startQuiz;
+
+document.addEventListener('keydown',e=>{
+  const modal=document.querySelector('dialog[open]');
+  if(UI.quiz){ if(modal) return; if(e.key==='Escape') exitQuiz(); else if(/^[1-5]$/.test(e.key)&&!e.target.matches('input,textarea')) quizAnswer(+e.key-1); return; }
+  if(modal) return;
+  if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&UI.drawer&&e.target.id!=='ansText'){ e.preventDefault(); sendDraft('Ctrl+Enter'); }
+  else if(e.key==='Escape'&&UI.drawer) closeDrawer();
+});
+addEventListener('pointerdown',()=>audio(),{once:true}); addEventListener('keydown',()=>audio(),{once:true});   // browsers start audio only after a first gesture
+
+/* ---------- simulation panel ---------- */
+const EVENTS=[
+  ['PO speaks (FR)',()=>poUtter(L.askMail,'fr')],
+  ['PO speaks (EN)',()=>poUtter(L.askChart,'en')],
+  ['PO interrupts',()=>poUtter(L.interrupt,'en')],
+  ['Agent speaks (FR) + email',()=>SAY.mail()],
+  ['Agent speaks (EN) + chart',()=>SAY.chart()],
+  ['Long answer with a table',()=>SAY.status()],
+  ['Action starts',()=>toolStart('Manual action')],
+  ['Action ends',()=>toolEnd()],
+  ['Approval request',()=>request('approval',{command:L.command})],
+  ['Spoken question',()=>{ request('question',{text:CLIPS.fr_question.text}); agentSay('fr_question'); }],
+  ['Hand over a text',()=>handOver(ITEMS.email)],
+  ['Hand over an image',()=>handOver(ITEMS.chart)],
+  ['Paste an image into the draft',()=>addAtt(ITEMS.shot)],
+  ['Speak an instruction',()=>poUtter(L.instr,'en')],
+  ['Speak the send phrase',()=>sendPhrase('en')],
+  ['Replay the last acceptance',()=>lastAck?accepted(lastAck):log('no message accepted yet')],
+];
+$('simEvents').innerHTML=EVENTS.map((e,i)=>`<button data-ev="${i}">${e[0]}</button>`).join('');
+$('simEvents').onclick=e=>{ const i=e.target.dataset.ev; if(i) EVENTS[i][1](); };
+const SEGS={
+  Input:['input',[['off','Voice off'],['listening','Listening'],['po','PO speaking'],['muted','Muted']]],
+  Playback:['playback',[['silent','Silent'],['speaking','Speaking']]],
+  Work:['work',[['idle','Idle'],['processing','Processing'],['1','1 action'],['2','2 actions'],['3','3 actions']]],
+  Pending:['pending',[['none','None'],['question','Spoken question'],['approval','Unspoken approval']]],
+  Connection:['conn',[['connected','Connected'],['reconnecting','Reconnecting'],['unavailable','Unavailable']]],
+};
+$('simSegs').innerHTML=Object.entries(SEGS).map(([n,[dim,vs]])=>`<span class="lbl">${n}</span><div class="seg" role="group" aria-label="${n}">${vs.map(([v,l])=>`<button data-dim="${dim}" data-v="${v}">${l}</button>`).join('')}</div>`).join('');
+$('simSegs').onclick=e=>{
+  const {dim,v}=e.target.dataset; if(!dim) return;
+  if(dim==='input'){ SIM.poSim=v==='po'; if(v==='po'&&S.speaking) interrupt(); S.voiceOn=v!=='off'; S.muted=v==='muted'; if(!S.voiceOn) stopSpeech(); setPo(); }
+  else if(dim==='playback'){ if(v==='silent') stopSpeech(); else agentSay(pick(['fr_mail','en_chart','en_export','fr_demo'])); }
+  else if(dim==='work'){ const n=+v||0; if(S.tools>n) clearTools(); while(S.tools<n) toolStart('Manual action'); S.turn=v!=='idle'; }
+  else if(dim==='pending'){ resolveRequest('cancelled'); if(v==='approval') request('approval',{command:L.command}); else if(v==='question'){ request('question',{text:CLIPS.fr_question.text}); agentSay('fr_question'); } }
+  else setConn(v);
+  sync();
+};
+$('btnPlay').onclick=startSession;
+$('btnStop').onclick=()=>{ stopSession(); sync(); };
+$('chkFail').onchange=e=>SIM.failNext=e.target.checked;
+$('chkClip').onchange=e=>SIM.clipFail=e.target.checked;
+$('chkMic').onchange=e=>setMic(e.target.checked);
+$('simDir').innerHTML=Object.entries(DIRS).map(([k,n])=>`<button data-dir="${k}">${k} · ${n}</button>`).join('');
+$('simDir').onclick=e=>{ if(e.target.dataset.dir){ CFG.direction=e.target.dataset.dir; syncCfg(); } };
+document.querySelectorAll('[data-tone]').forEach(el=>{
+  const kind=el.dataset.tone; el.innerHTML=TONE_NAMES[kind].map((n,i)=>`<button data-c="${i}">▶ ${i+1} · ${n}</button>`).join('');
+  el.onclick=e=>{ const c=e.target.dataset.c; if(c){ CFG[kind]=+c; syncCfg(); playTone(kind,+c,CFG[kind+'Vol']); } };
+});
+$('btnSimHide').onclick=()=>{ CFG.simOpen=false; syncCfg(); $('simTab').focus(); };
+$('simTab').onclick=()=>{ CFG.simOpen=true; syncCfg(); $('btnSimHide').focus(); };
+$('btnCopyCfg').onclick=()=>copyText(`Voice companion prototype · my settings
+direction: ${CFG.direction} (${DIRS[CFG.direction]})
+receipt tone: ${CFG.receipt+1} (${TONE_NAMES.receipt[CFG.receipt]}), volume ${Math.round(CFG.receiptVol*100)}%
+waiting tone: ${CFG.waiting+1} (${TONE_NAMES.waiting[CFG.waiting]}), volume ${Math.round(CFG.waitingVol*100)}%
+retraction delay: ${CFG.retract.toFixed(1)} s
+motion intensity: rest ${CFG.rest.toFixed(2)}, activity ${CFG.act.toFixed(2)}`,'Settings',$('btnCopyCfg'));
+
+function syncCfg(){
+  document.querySelectorAll('[data-cfg]').forEach(e=>{ const v=CFG[e.dataset.cfg]; if(e.type==='checkbox') e.checked=v; else e.value=v; });
+  document.querySelectorAll('[data-out]').forEach(o=>{ const k=o.dataset.out, v=CFG[k]; o.textContent=k.endsWith('Vol')?Math.round(v*100)+'%':k==='retract'?v.toFixed(1)+' s':v.toFixed(2); });
+  document.querySelectorAll('[data-tone] button').forEach(b=>b.setAttribute('aria-pressed',CFG[b.parentNode.dataset.tone]===+b.dataset.c));
+  document.querySelectorAll('#simDir button').forEach(b=>b.setAttribute('aria-pressed',CFG.direction===b.dataset.dir));
+  $('shell').classList.toggle('rm',CFG.reduced); $('sim').hidden=!CFG.simOpen; $('simTab').hidden=CFG.simOpen; $('qDir').textContent=CFG.direction;
+  save();
+}
+document.addEventListener('input',e=>{ const k=e.target.dataset?.cfg; if(!k) return; CFG[k]=e.target.type==='checkbox'?e.target.checked:+e.target.value; syncCfg(); });
+document.addEventListener('change',e=>{ const k=e.target.dataset?.cfg; if(k?.endsWith('Vol')) playTone(k.slice(0,-3),CFG[k.slice(0,-3)],CFG[k]); });   // hear the level just chosen
+
+/* ---------- start ---------- */
+(async()=>{
+  document.querySelectorAll('[data-i]').forEach(e=>e.insertAdjacentHTML('afterbegin',ic(e.dataset.i)));
+  for(const [k,c] of [['chart',drawChart()],['shot',drawShot()]]){ const it=ITEMS[k]; it.blob=await blobOf(c); it.url=URL.createObjectURL(it.blob); IMGS.set(it.url,it); }
+  draftStatus(HINT); renderLatest(); renderTraces(); renderDraft(); syncCfg(); sync();
+  requestAnimationFrame(draw);
+  window.vc={S,UI,CFG,P,SIM,LOG,PLAYED,MSGS,TRAY,DRAFT};   // read by the browser checks
+})();
+</script>
+</body>
+</html>

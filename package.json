@@ -1,0 +1,12 @@
+{
+  "name": "voice-companion-prototype",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "uv run --with edge-tts build.py",
+    "check": "node e2e/acceptance.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  }
+}
